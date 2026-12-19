@@ -95,6 +95,39 @@ def compare_three(doc):
     result['tail_checks']=len(tails)
     return _block_stats(doc,result)
 
+def compare_short(folder):
+    from omni.short_layout import verify
+    doc=load(folder/'pairs.json')
+    dump=folder/'lookup.s'
+    loop.check(loop.digest(dump)==doc['compiler']['disassembly_sha256'],'disassembly mismatch')
+    verify(dump.read_text(),doc['compiler']['live'])
+    lengths=(12,48,192,768,3072)
+    for block in doc['blocks']:
+        for n in lengths:
+            group=block['raw'][str(n)]
+            loop.check(group['repeats']==(2_000_000+n-1)//n,'wrong repeat count')
+    result=_paired_50(doc,'short4','short3','short-str-3-vs-4',34051,
+                      {str(n):[n] for n in lengths})
+    result['hypothesis_supported'] &= all(n>=40 for n in result['wins'].values())
+    result.update(disassembly_verified=True,loop_mod64=[0,0],stores='one STR per scalar',
+                  scalar_lengths=list(lengths),tail_elements=0,output_guards=True)
+    return _block_stats(doc,result)
+
+def compare_alignment(folder):
+    from omni.entry_layout import verify
+    doc=load(folder/'pairs.json')
+    dump=folder/'lookup.s'
+    loop.check(loop.digest(dump)==doc['compiler']['disassembly_sha256'],'disassembly mismatch')
+    verify(dump.read_text(),doc['compiler']['live'])
+    tails=doc['tails']
+    loop.check([x['n'] for x in tails]==[*range(13),255,256,257,258,259]
+               and all(x['verified']==['baseline','aligned'] for x in tails),'wrong alignment tails')
+    result=_paired_50(doc,'off32','aligned','entry64-vs-32',64021)
+    result.update(tail_checks=len(tails),disassembly_verified=True,identical_loop_bytes=64,
+                  stores='2 STP',entry_mod64=[32,0],entry_spacing=256,same_page=True,
+                  padding_executed=False,shared_buffers=True,unroll=4)
+    return _block_stats(doc,result)
+
 def compare_stores(folder):
     from omni.store_check import verify
     doc=load(folder/'pairs.json')
@@ -125,7 +158,7 @@ def _block_stats(doc,result):
 def _against_four(doc,width,seed):
     return _paired_50(doc,'unroll4',f'unroll{width}',f'{width}-vs-4',seed)
 
-def _paired_50(doc,reference,candidate,topic,seed):
+def _paired_50(doc,reference,candidate,topic,seed,lengths=None):
     """Recompute all gains from paired times. Keep the existing 80% and 3 MAD gates."""
     loop.check(doc['arch'] in ('arm64','aarch64') and doc['threads']==1
                and doc['affinity']=='default','unexpected test environment')
@@ -134,13 +167,15 @@ def _paired_50(doc,reference,candidate,topic,seed):
     loop.check([b['seed'] for b in blocks]==list(range(seed,seed+5)),'unpaired seeds')
     shapes={'224':[224**2], '448':[448**2], '7tiles':[546*364]+[448**2]*6,
             '672':[672**2], 'wide':[1600*400]}
+    if lengths is None:
+        lengths={k:[3*n for n in pixels] for k,pixels in shapes.items()}
     gains,spread,wins,control_ns,trial_ns={},{},{},{},{}
-    for shape,pixels in shapes.items():
+    for shape,sizes in lengths.items():
         pairs=[]
         for block in blocks:
             group=block['raw'][shape]
             tiles=group['tiles']
-            loop.check([t['n'] for t in tiles]==[3*n for n in pixels],'wrong tile sizes')
+            loop.check([t['n'] for t in tiles]==sizes,'wrong tile sizes')
             loop.check(all(t['verified']==['baseline',candidate] for t in tiles),'unverified output')
             part=group['pairs'][candidate]
             assess(part)
@@ -152,8 +187,8 @@ def _paired_50(doc,reference,candidate,topic,seed):
         wins[shape]=sum(x>0 for x in values)
         control_ns[shape]=round(median(p['a'] for p in pairs),2)
         trial_ns[shape]=round(median(p['b'] for p in pairs),2)
-    bad=any(wins[k]<=10 and gains[k]<-3*spread[k] for k in shapes)
-    good=all(wins[k]>=40 and gains[k]>3*spread[k] for k in shapes)
+    bad=any(wins[k]<=10 and gains[k]<-3*spread[k] for k in lengths)
+    good=all(wins[k]>=40 and gains[k]>3*spread[k] for k in lengths)
     label='出现稳定回退' if bad else '全部负载通过' if good else '未确认全部负载的稳定优势'
     return event(doc['arch']+'/'+topic,-3 if bad else 2 if good else 0,1,label,
                  gain_pct={k:round(v,3) for k,v in gains.items()},
@@ -210,7 +245,8 @@ def verified_service(folder, record):
     except (OSError,ValueError,TypeError,KeyError,IndexError,ArithmeticError,AttributeError):
         return None
 
-def measure(folder,r):
+def measure(folder,r,*,source_root=None):
+    root=loop.ROOT if source_root is None else source_root
     name=r.get('name','')
     if r.get('kind')=='github-cpu':
         return github(folder,'aarch64')+github(folder,'x86_64')
@@ -225,6 +261,10 @@ def measure(folder,r):
         return [event(name,-1,0,'执行异常，先修复')]
     if name=='fifo-order':
         return [fifo_order(load(folder/'fifo.json'))]
+    if name=='short-str-3-vs-4':
+        return [compare_short(folder)]
+    if name=='entry64-vs-32':
+        return [compare_alignment(folder)]
     if name=='stp-vs-str':
         return [compare_stores(folder)]
     if name=='3-vs-4':
@@ -238,7 +278,7 @@ def measure(folder,r):
     doc=load(folder/'result.json')
     if name=='jitter':
         from offline import thread_evidence
-        src=loop.ROOT.parent/'tests/omni_gil/size16/E'
+        src=root.parent/'tests/omni_gil/size16/E'
         if not src.is_dir():
             return [event(name,0,0,'无原始日志')]
         history=thread_evidence((src/'mixed.raw').read_text(),(src/'mixed.stages').read_text())
@@ -267,16 +307,16 @@ def measure(folder,r):
         return [event(name,0,1,'仅为合成输入顺序的敏感性分析',reduction_pct=ratios)]
     if name=='arrival' and doc['state']=='ok':
         from omni.arrival import analyze
-        src=loop.ROOT.parent/'tests/omni_gil/size16/E'
+        src=root.parent/'tests/omni_gil/size16/E'
         if not src.exists():
             return [event(name,0,0,'无原始日志')]
-        actual=analyze(src,loop.DB/'1216-omni/source.json')
+        actual=analyze(src,root/'archive/1216-omni/source.json')
         loop.check(actual['groups']==doc['groups'],'arrival evidence mismatch')
         return [event(name,0,1,'固定时序反事实，不能计入 TTFT 收益',
                       wait_ms={g:v['offsets']['60']['mean_ms'] for g,v in doc['groups'].items()})]
     return [event(name,0,0,'需独立复算适配器，禁止自行申报收益')]
 
-def ledger(db):
+def ledger(db,*,source_root=None):
     rows=[]
     seen=set()
     for p in sorted(db.glob('*/record.json')):
@@ -288,7 +328,7 @@ def ledger(db):
         if identity in seen:
             continue
         seen.add(identity)
-        for item in measure(p.parent,r):
+        for item in measure(p.parent,r,source_root=source_root):
             rows.append(dict(run=p.parent.name,**item))
     totals=defaultdict(int)
     for item in rows:

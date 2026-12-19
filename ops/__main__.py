@@ -29,7 +29,9 @@ def main():
     suite.add_argument('--policy', type=Path, default=summary.POLICY)
     suite.add_argument('--verify', type=Path, help='核对已保存的复核结果')
     replay = commands.add_parser('replay', help='从本地宿主档案复算服务指标')
-    replay.add_argument('--follow', action='store_true', help='随现有 RSI 状态页刷新，无额外定时任务')
+    mode = replay.add_mutually_exclusive_group()
+    mode.add_argument('--primary', action='store_true', help='只读复算同一仓库主工作区的本机档案')
+    mode.add_argument('--follow', action='store_true', help='随现有 RSI 状态页刷新，无额外定时任务')
     commands.add_parser('unfollow', help='停止随 RSI 刷新，保留快照')
     args = parser.parse_args()
     if args.action == 'demo':
@@ -62,7 +64,12 @@ def main():
             print('已停止联动，保留原始证据和快照。')
             return
         loop.check(not (loop.ROOT/'PAUSE').exists(), 'RSI 已暂停')
-        output = summary.refresh()
+        if args.primary:
+            from .source import primary_archive
+            with primary_archive() as primary:
+                output = summary.refresh(source_root=primary)
+        else:
+            output = summary.refresh()
         if args.follow:
             summary.atomic(follow, 'ops-replay-v1\n')
         report.refresh(update_ops=False)

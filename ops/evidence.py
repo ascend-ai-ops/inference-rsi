@@ -65,7 +65,7 @@ def collect(root, policy):
             result = gdn[entry['platform']]
             loop.check(result['output_mismatches'] == entry['n']-entry['candidate_exact']
                        and not result['input_unmatched'], 'GDN output evidence drift')
-    credits = feedback.ledger(db)
+    credits = feedback.ledger(db, source_root=root)
     # Preserve the original RSI verdict if the additional Ops parser fails.
     online = {}
     for p in sorted(db.glob('*/record.json')):

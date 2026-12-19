@@ -117,10 +117,14 @@ def save(root, data):
     return out
 
 
-def refresh(root=loop.ROOT):
-    data = collect(root, feedback.load(POLICY))
+def refresh(root=loop.ROOT, *, source_root=None):
+    data = collect(root if source_root is None else source_root, feedback.load(POLICY))
     data['queue'] = review_queue(data)
-    files = [*HERE.glob('*.py'), *(root/name for name in
-             ('loop.py', 'online.py', 'feedback.py', 'omni/score.py', 'omni/local_search.py'))]
-    data['code'] = {str(p.relative_to(root)): loop.digest(p) for p in sorted(files)}
+    # Code runs from this checkout even when the primary tree owns the archives.
+    code_root = HERE.parent
+    files = [*HERE.glob('*.py'), *(code_root/name for name in
+             ('loop.py', 'online.py', 'feedback.py', 'offline.py', 'omni/score.py',
+              'omni/local_search.py', 'omni/arrival.py', 'omni/entry_layout.py',
+              'omni/short_layout.py'))]
+    data['code'] = {str(p.relative_to(code_root)): loop.digest(p) for p in sorted(files)}
     return save(root, data)

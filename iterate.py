@@ -10,8 +10,10 @@ import loop
 import report
 
 # Local reviewed code only. A changed hypothesis needs its own test and evidence.
-LINKS={'stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
+LINKS={'short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
 TRIALS=[
+    ('short-str-3-vs-4','固定 STR 写回和入口对齐，短输入三路查表均比四路稳定更快吗？','short_unroll',('short_layout.py','local_search.py')),
+    ('entry64-vs-32','四路 STP 循环入口按 64 字节对齐比偏移 32 字节更快吗？','entry_alignment',('entry_layout.py','local_search.py')),
     ('stp-vs-str','固定四路查表，成对写回在五种负载上均比单值写回快吗？','store_pair',('store_check.py','local_search.py')),
     ('3-vs-4','三路查表展开在五种负载上均优于四路吗？','three_compare',('local_search.py',)),
     ('fifo-order','固定服务时间和间隔集合，短间隔聚集是否增加模拟 FIFO 等待 P95？','fifo_order',()),
@@ -99,6 +101,16 @@ def proceed(args):
             row=result['feedback'][0]
             a,b=(row['groups'][k]['p95_ns']/1e6 for k in ('alternating','clustered'))
             result['decision']=f'模拟单队列等待 P95，交替 {a:g} ms，聚集 {b:g} ms。仅计诊断证据，奖励 0，惩罚 0。'
+        if job['name']=='short-str-3-vs-4':
+            row=result['feedback'][0]
+            verdict='支持' if row['hypothesis_supported'] else '不支持'
+            result['decision']=(f"短输入同用 STR，{verdict}三路在五种长度都稳定提速。"
+                                f"{row['reason']}。奖励 {row['reward']}，惩罚 {row['punish']}。")
+        if job['name']=='entry64-vs-32':
+            row=result['feedback'][0]
+            verdict='支持' if row['hypothesis_supported'] else '不支持'
+            result['decision']=(f"四路 STP 代码入口对齐，{verdict}全负载时延缩短。"
+                                f"{row['reason']}。奖励 {row['reward']}，惩罚 {row['punish']}。")
         if job['name']=='stp-vs-str':
             row=result['feedback'][0]
             verdict='支持' if row['hypothesis_supported'] else '不支持'
