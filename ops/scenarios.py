@@ -113,6 +113,18 @@ def smoke():
     else:
         raise ValueError('contradictory usage accepted')
     held = fixture(holdout=True)
+    skew = deepcopy(held)
+    for arm in ('candidate', 'baseline'):
+        row = skew['documents'][2]['pairs'][1][arm][-1]
+        row['start_ns'] += 1_000_000
+        for event in row['events']:
+            event[0] += 1_000_000
+        if arm == 'candidate':
+            must_hold('arrival_skew', skew)
+    shifted = plan(bundle, receipt, policy, skew)
+    check(shifted['state'] == 'hold' and shifted['reasons'] == ['arrival_mismatch:mixed']
+          and shifted['suggestion']['topic'] == 'arrival_schedule', 'changed holdout schedule')
+    checks['holdout_arrival_skew'] = shifted['state']
     collapsed = deepcopy(held)
     for pair in collapsed['documents'][0]['pairs']:
         for arm in ('baseline','candidate'):
@@ -135,6 +147,6 @@ def smoke():
     checks.update(holdout_reuse=replay['state'], independent_window=success['state'],
                   shadow_regression=alarm['state'])
     return dict(schema='ops-smoke-v1', source='synthetic', checks=checks,
-                rehearsal_sha256=fingerprint([replay, success, alarm]),
+                rehearsal_sha256=fingerprint([replay, success, alarm, shifted]),
                 receipt_sha256=fingerprint(receipt), completion_sha256=fingerprint(completion),
                 auto_promote=False)

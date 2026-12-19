@@ -18,6 +18,7 @@ class PipelineTests(unittest.TestCase):
             mixed_short_regression='hold', output_mismatch='hold', no_capacity='hold',
             missing_mixed='hold', truncated_stream='rejected', holdout_reuse='hold',
             independent_window='manual_review', shadow_regression='rollback_review',
+            arrival_skew='hold', holdout_arrival_skew='hold',
             failed_wave='hold', token_total_mismatch='rejected', holdout_diversity_loss='hold'))
 
     def test_receipt_is_bound_to_inputs_and_policy(self):

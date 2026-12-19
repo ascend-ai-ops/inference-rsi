@@ -4,17 +4,20 @@ import re
 
 from loop import check
 from . import pipeline
-from .next_review import propose
+from .contract import arrival_profile, arrival_stats
+from .next_review import propose, suggestion
 
 
 def _samples(bundle):
     # Compare actual input digests, independent of request IDs and scenario names.
     ids = set()
     profiles = {}
+    arrivals = {}
     for raw in bundle['documents']:
         doc = pipeline.normalize(raw)
         service = doc['service']
         pairs = doc['pairs']
+        arrivals[service['scenario']] = arrival_profile(pairs)
         counts = defaultdict(Counter)
         for pair in pairs:
             for arm in ('baseline', 'candidate'):
@@ -26,7 +29,7 @@ def _samples(bundle):
         profiles[service['scenario']] = (
             len(pairs), tuple(row['role'] for row in pairs[0]['baseline']),
             {key: sorted(values.values()) for key, values in counts.items()})
-    return ids, profiles
+    return ids, profiles, arrivals
 
 
 def plan(bundle, receipt, policy, holdout=None):
@@ -53,13 +56,21 @@ def plan(bundle, receipt, policy, holdout=None):
         result['reasons'] = ['scope_mismatch'] + new['reasons']
         return result
 
-    initial, layout = _samples(bundle)
-    later, profile = _samples(holdout)
+    initial, layout, original_times = _samples(bundle)
+    later, profile, later_times = _samples(holdout)
     if profile != layout:
         result['reasons'].append('wave_profile_changed')
     if initial & later:
         result['reasons'].append('reused_input')
     if result['reasons']:
+        return result
+    result['arrival'] = {scene: arrival_stats(policy, times, later_times[scene])
+                         for scene, times in original_times.items()}
+    for scene, stats in result['arrival'].items():
+        if stats['over_limit']:
+            result['reasons'].append('arrival_mismatch:' + scene)
+    if result['reasons']:
+        result['suggestion'] = suggestion('arrival_schedule')
         return result
     if new['state'] == 'hold':
         result.update(suggestion=propose(observed), reasons=list(new['reasons']))

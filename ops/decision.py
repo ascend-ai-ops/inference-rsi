@@ -65,7 +65,7 @@ def evaluate_suite(docs, policy, required_scenarios):
                     consistent = False
                     reasons.append(f'service_mismatch:{scene}:{k}')
         scenarios[scene] = {k: score[k] for k in (
-            'state', 'warnings', 'input_unmatched', 'output_mismatches', 'baseline', 'candidate')}
+            'state', 'warnings', 'arrival', 'input_unmatched', 'output_mismatches', 'baseline', 'candidate')}
         scenarios[scene].update(workload=service['workload'], concurrency=service['concurrency'])
         if score['state'] != 'inspect':
             reasons.append(f"{scene}:{score['state']}")

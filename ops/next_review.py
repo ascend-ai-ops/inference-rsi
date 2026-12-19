@@ -18,6 +18,10 @@ _PLANS = {
         '两版按同一清单重放后，每个配对的请求是否一致？',
         '请求清单，固定并发和到达顺序。',
         '任一配对的角色或输入摘要不同，停止比较输出和时延。'),
+    'arrival_schedule': (
+        '固定请求组合后，两臂与独立复测窗口的相对到达时刻是否一致？',
+        '请求到达时间表，保持轮次、角色顺序与并发不变。',
+        '同一请求位置的相对到达时差超出预先登记的容差时，先复测负载，不归因于服务版本。'),
     'output': (
         '固定输入和采样参数后，输出差异是否只在切换版本时出现？',
         '服务版本，两版各自重复并交错对照。',
@@ -56,6 +60,8 @@ def _topic(review):
         prefix, _, detail = reason.partition(':')
         if prefix in ('new', 'replay', 'mixed', 'text'):
             codes.add(detail.partition(':')[0])
+            if detail == 'warning:arrival_mismatch':
+                codes.add('arrival_mismatch')
             if detail == 'warning:unbalanced_order':
                 return 'evidence'
         else:
@@ -67,7 +73,11 @@ def _topic(review):
     if 'service_mismatch' in codes:
         return 'identity'
     # A single scenario can have both failures but report only output_mismatch.
-    if 'unmatched' in codes or any(s.get('input_unmatched') for s in review['scenarios'].values()):
+    if any(s.get('input_unmatched') for s in review['scenarios'].values()):
+        return 'input'
+    if 'arrival_mismatch' in codes:
+        return 'arrival_schedule'
+    if 'unmatched' in codes:
         return 'input'
     if 'output_mismatch' in codes:
         return 'output'
@@ -92,6 +102,9 @@ def propose(receipt):
             or review.get('auto_promote') is not False or not isinstance(review.get('scenarios'), dict)
             or not all(isinstance(s, dict) for s in review['scenarios'].values())):
         raise ValueError('invalid service decision')
-    topic = _topic(review)
+    return suggestion(_topic(review))
+
+
+def suggestion(topic):
     question, variable, stop = _PLANS[topic]
     return dict(topic=topic, question=question, variable=variable, stop=stop, auto_promote=False)

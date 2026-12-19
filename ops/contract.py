@@ -3,6 +3,30 @@ from loop import check
 from .service import compare
 
 
+def arrival_profile(pairs):
+    """Relative offsets for matched slots in validated waves, in round order."""
+    def offsets(wave):
+        start = min(row['start_ns'] for row in wave)
+        return [row['start_ns'] - start for row in wave]
+
+    return [slot for pair in pairs for slot in
+            zip(offsets(pair['baseline']), offsets(pair['candidate']))]
+
+
+def arrival_stats(policy, *profiles):
+    # Use the full range, so two individually tolerated shifts cannot add up.
+    check(len({len(p) for p in profiles}) == 1, 'arrival profile size mismatch')
+    limit = policy.get('arrival_tolerance_ns', 0)
+    worst = exceeded = 0
+    for arms in zip(*profiles):
+        values = [offset for pair in arms for offset in pair]
+        spread = max(values) - min(values)
+        worst = max(worst, spread)
+        exceeded += int(spread > limit)
+    return dict(slots=len(profiles[0]), max_spread_ns=worst,
+                over_limit=exceeded, tolerance_ns=limit)
+
+
 def evaluate(doc, policy):
     check(doc['schema'] == 'ops-waves-v1', 'unsupported format')
     service = doc['service']
@@ -42,6 +66,11 @@ def evaluate(doc, policy):
                 check(row['start_ns'] >= previous_end, 'timestamps contradict AB/BA order')
             previous_end = max(r['end_ns'] for r in wave)
     result = compare(base, candidate, policy, service['devices'])
+    arrival = arrival_stats(policy, arrival_profile(doc['pairs']))
+    result['arrival'] = arrival
+    if arrival['over_limit']:
+        result['warnings'].append('arrival_mismatch')
+        result['state'] = 'unmatched'
     if not orders or orders.count('AB') != orders.count('BA'):
         result['warnings'].append('unbalanced_order')
         if result['state'] in ('inspect', 'retest'):
