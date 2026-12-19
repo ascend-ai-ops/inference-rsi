@@ -18,6 +18,7 @@ class PipelineTests(unittest.TestCase):
             mixed_short_regression='hold', output_mismatch='hold', no_capacity='hold',
             numa_fragmented='hold', numa_colocated='manual_review', holdout_numa_changed='hold',
             duplicate_device='hold', partial_device_pool='manual_review', holdout_device_replacement='hold',
+            memory_qualified='manual_review', memory_pooled='hold', holdout_memory_swapped='hold',
             missing_mixed='hold', truncated_stream='rejected', holdout_reuse='hold',
             independent_window='manual_review', shadow_regression='rollback_review',
             replay_without_image_evidence='hold', replay_partial_hit='hold', holdout_cache_drift='hold',

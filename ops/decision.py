@@ -85,9 +85,13 @@ def evaluate_suite(docs, policy, required_scenarios):
             matching = [p for p in plans if p['platform_match']]
             if matching and all(p['scope'] == 'missing_numa' for p in matching):
                 reasons.append(f'missing_numa:{scene}')
-            elif (policy.get('require_device_ids') and matching and
+            elif ((policy.get('require_device_ids') or policy.get('min_device_memory_mib')) and matching and
                   all(p['device_evidence'] == 'counts_only' for p in matching)):
                 reasons.append(f'missing_device_ids:{scene}')
+            elif any(p.get('memory_check') == 'insufficient' for p in matching):
+                reasons.append(f'insufficient_device_memory:{scene}')
+            elif any(p.get('memory_check') == 'missing' for p in matching):
+                reasons.append(f'missing_device_memory:{scene}')
             else:
                 reasons.append(f'no_capacity:{scene}')
 

@@ -7,6 +7,7 @@ from loop import check
 
 RESOURCES = ('free_cores', 'free_devices')
 BLOCKERS = frozenset(('invalid_inventory', 'no_capacity', 'missing_numa', 'missing_device_ids',
+                      'missing_device_memory', 'insufficient_device_memory',
                       'no_common_node', 'no_common_numa', 'no_common_devices'))
 
 
@@ -16,6 +17,7 @@ class Inventory:
     plans: list
     per_replica: int
     devices: dict = field(repr=False)
+    min_device_memory_mib: int = 0
 
 
 def _counts(row):
@@ -23,12 +25,52 @@ def _counts(row):
         check(type(row.get(key)) is int and row[key] >= 0, 'invalid resource count')
 
 
+def _device_id(value):
+    check(isinstance(value, str) and re.fullmatch('[0-9a-fA-F]{64}', value),
+          'invalid device identifiers')
+    return value.lower()
+
+
 def device_ids(row):
     """Read only pre-pseudonymized IDs, never raw serial numbers or bus paths."""
     values = row['free_device_ids']
-    check(isinstance(values, list) and all(isinstance(v, str) and
-          re.fullmatch('[0-9a-fA-F]{64}', v) for v in values), 'invalid device identifiers')
-    return [v.lower() for v in values]
+    check(isinstance(values, list), 'invalid device identifiers')
+    return [_device_id(v) for v in values]
+
+
+def memory_floor(policy):
+    minimum = policy.get('min_device_memory_mib', 0)
+    check(type(minimum) is int and minimum >= 0, 'invalid device memory minimum')
+    return minimum
+
+
+def device_memory(row):
+    """Parse an exact ID-to-MiB map without reflecting private values in errors."""
+    values = row['free_device_memory_mib']
+    check(isinstance(values, dict), 'invalid device memory map')
+    result = {}
+    for name, amount in values.items():
+        key = _device_id(name)
+        check(key not in result and type(amount) is int and amount >= 0,
+              'invalid or duplicate device memory observation')
+        result[key] = amount
+    return result
+
+
+def _memory_map(node, rows, members):
+    parent = device_memory(node) if 'free_device_memory_mib' in node else None
+    if 'numa_domains' in node and any('free_device_memory_mib' in row for row in rows):
+        combined = {}
+        for row in rows:
+            check('free_device_memory_mib' in row, 'partial domain memory inventory')
+            observed = device_memory(row)
+            check(observed.keys() == members[row['id']], 'wrong domain memory membership')
+            combined.update(observed)
+        check(parent is None or parent == combined, 'node and domain memory disagree')
+        return combined
+    if parent is not None:
+        check(parent.keys() == set().union(*members.values()), 'wrong node memory membership')
+    return parent
 
 
 def _identified(row):
@@ -42,6 +84,7 @@ def inventory(service, nodes, policy):
     """Validate one snapshot, checking ownership before filtering incompatible nodes."""
     require_numa = policy.get('require_numa', False)
     require_ids = policy.get('require_device_ids', False)
+    minimum = memory_floor(policy)
     check(type(require_numa) is bool and type(require_ids) is bool and
           isinstance(nodes, list), 'invalid placement input')
     for key in ('cores', 'devices'):
@@ -61,23 +104,45 @@ def inventory(service, nodes, policy):
               'incomplete NUMA inventory')
         identified = 'free_device_ids' in node or any('free_device_ids' in r for r in rows)
         allowed = matched and (detailed or not require_numa) and (identified or not require_ids)
-        limits, local = {}, set()
+        members, capacities, local = {}, {}, set()
         for row in rows:
             key = row.get('id') if detailed else None
             if detailed:
-                check(type(key) is int and key >= 0 and key not in limits, 'invalid or duplicate NUMA id')
+                check(type(key) is int and key >= 0 and key not in capacities, 'invalid or duplicate NUMA id')
             _counts(row)
             if identified:
                 check('free_device_ids' in row, 'partial device inventory')
                 ids = _identified(row)
                 check(assigned.isdisjoint(ids), 'duplicate device assignment')
-                devices[name, key] = ids
+                members[key] = ids
                 assigned.update(ids)
                 local.update(ids)
-            limits[key] = min(row['free_cores'] // service['cores'],
-                              row['free_devices'] // service['devices']) if allowed else 0
+            capacities[key] = min(row['free_cores'] // service['cores'],
+                                  row['free_devices'] // service['devices']) if allowed else 0
+
+        # Validate *all* ownership before filtering. An undersized card must
+        # still count toward the declared inventory and duplicate checks.
+        check(identified or not any('free_device_memory_mib' in r for r in [node, *rows]),
+              'memory observations require identified devices')
+        memory = _memory_map(node, rows, members)
+        limits = dict(capacities)
+        if minimum and memory is None:
+            limits = dict.fromkeys(capacities, 0)
+        for key, ids in members.items():
+            if minimum:
+                ids = frozenset(i for i in ids if memory is not None and memory[i] >= minimum)
+                limits[key] = min(limits[key], len(ids) // service['devices'])
+            devices[name, key] = ids
         plan = dict(node=name, platform_match=matched, resource_upper_bound=sum(limits.values()),
                     device_evidence='identified' if identified else 'counts_only')
+        if minimum:
+            plan['min_device_memory_mib'] = minimum
+            if memory is None:
+                plan['memory_check'] = 'missing'
+            elif sum(capacities.values()) and not any(limits.values()):
+                plan['memory_check'] = 'insufficient'
+            else:
+                plan['memory_check'] = 'checked'
         if detailed:
             for resource in RESOURCES:
                 check(sum(r[resource] for r in rows) == node[resource], 'inconsistent NUMA totals')
@@ -88,13 +153,15 @@ def inventory(service, nodes, policy):
         else:
             plan['scope'] = 'missing_numa' if require_numa else 'node'
         plans.append(plan)
-    return Inventory(plans, service['devices'], devices)
+    return Inventory(plans, service['devices'], devices, minimum)
 
 
-def fit(service, nodes, *, require_numa=False, require_device_ids=False):
+def fit(service, nodes, *, require_numa=False, require_device_ids=False,
+        min_device_memory_mib=0):
     """Return redacted bounds for one inventory, without its device sets."""
     return inventory(service, nodes, dict(require_numa=require_numa,
-                                          require_device_ids=require_device_ids)).plans
+                                          require_device_ids=require_device_ids,
+                                          min_device_memory_mib=min_device_memory_mib)).plans
 
 
 def _slots(plans):
@@ -116,6 +183,8 @@ def intersect(inventories):
             check(all(p.get('device_evidence') != 'identified' for p in item),
                   'device intersection requires source inventories')
             item = Inventory(item, 1, {})
+        check(not snapshots or snapshots[0].min_device_memory_mib == item.min_device_memory_mib,
+              'device memory requirement changed')
         snapshots.append(item)
         slots = dict(_slots(item.plans))
         available = {node for node, _ in slots}
@@ -147,6 +216,8 @@ def intersect(inventories):
     nodes = []
     for name, limits in sorted(by_node.items()):
         result = dict(node=name, resource_upper_bound=sum(limits.values()))
+        if snapshots[0].min_device_memory_mib:
+            result['min_device_memory_mib'] = snapshots[0].min_device_memory_mib
         if name in identified:
             result['device_evidence'] = 'identified'
         if None not in limits:

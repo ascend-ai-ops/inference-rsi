@@ -93,6 +93,17 @@ def with_devices(bundle, first='a', second='b'):
     return result
 
 
+def with_memory(bundle, amounts=(61440, 20480), cards=1):
+    """Two synthetic devices on one node. All memory figures are MiB."""
+    result = with_devices(bundle)
+    for doc in result['documents']:
+        doc['service']['devices'] = cards
+        node = doc['nodes'][0]
+        ids = [d['free_device_ids'][0] for d in node.pop('numa_domains')]
+        node.update(free_device_ids=ids, free_device_memory_mib=dict(zip(ids, amounts)))
+    return result
+
+
 def smoke():
     policy = json.loads(Path(__file__).with_name('example_slo.json').read_text())
     bundle = fixture()
@@ -151,6 +162,20 @@ def smoke():
           and replaced['suggestion']['topic'] == 'capacity', 'replacement devices accepted')
     checks.update(duplicate_device=duplicate['state'], partial_device_pool=partial_pool['state'],
                   holdout_device_replacement=replaced['state'])
+    memory_policy = dict(policy, min_device_memory_mib=40960)
+    measured = with_memory(bundle)
+    qualified = run(measured, memory_policy)
+    check(qualified['review']['state'] == 'manual_review' and
+          qualified['review']['eligible_nodes'][0]['resource_upper_bound'] == 1,
+          'single-device memory bound')
+    pooled = run(with_memory(bundle, cards=2), memory_policy)['review']
+    check(pooled['state'] == 'hold' and 'insufficient_device_memory:new' in pooled['reasons'],
+          'pooled memory masked an undersized device')
+    swapped = plan(measured, qualified, memory_policy, with_memory(later, (20480, 61440)))
+    check(swapped['state'] == 'hold' and swapped['reasons'] == ['no_common_devices']
+          and swapped['suggestion']['topic'] == 'capacity', 'eligible memory moved between devices')
+    checks.update(memory_qualified=qualified['review']['state'], memory_pooled=pooled['state'],
+                  holdout_memory_swapped=swapped['state'])
     missing = deepcopy(bundle)
     missing['documents'].pop(2)
     must_hold('missing_mixed', missing)
@@ -227,6 +252,6 @@ def smoke():
                   shadow_regression=alarm['state'])
     return dict(schema='ops-smoke-v1', source='synthetic', checks=checks,
                 rehearsal_sha256=fingerprint([replay, success, alarm, shifted, drift, frozen, moved,
-                                               registered, partial_pool, replaced]),
+                                               registered, partial_pool, replaced, qualified, swapped]),
                 receipt_sha256=fingerprint(receipt), completion_sha256=fingerprint(completion),
                 auto_promote=False)

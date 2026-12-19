@@ -11,7 +11,7 @@ import re
 from loop import check
 from .service import times
 from .cache import image_records
-from .placement import device_ids
+from .placement import device_ids, device_memory
 
 
 def _object(items):
@@ -142,6 +142,8 @@ def _resource(row, fields):
     clean = _fields(row, fields)
     if 'free_device_ids' in row:
         clean['free_device_ids'] = device_ids(row)
+    if 'free_device_memory_mib' in row:
+        clean['free_device_memory_mib'] = device_memory(row)
     return clean
 
 
