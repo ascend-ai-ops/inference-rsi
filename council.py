@@ -64,7 +64,7 @@ def audit(data):
     folder.mkdir(parents=True,exist_ok=True)
     path=folder/'audit.json'
     if not path.is_file():
-        review=ask('review','你是独立的结果审核员。对照问题与否证条件，按证据类型审查复算结果。时序重放只审查每组8轮配对、纳秒差和均值，不视为实测性能。微测才审查百分比降幅、30 对中的胜出次数和测量范围。正值为缩短，负值为增加。test 表示证据支持进入下一轮，revise 表示证据需补充，reject 表示假设被否证。不要更改评分，不要将本机结论外推至其他平台。',payload)
+        review=ask('review','你是独立的结果审核员。对照问题与否证条件，按证据类型审查复算结果。时序重放只审查每组8轮配对、纳秒差和均值，不视为实测性能。微测才审查百分比降幅、配对胜场和测量范围。八路对四路每负载 50 对，四路对两路每负载 30 对。降幅取逐对百分比的中位数。正值为缩短，负值为增加。test 表示证据支持进入下一轮，revise 表示证据需补充，reject 表示假设被否证。不要更改评分，不要将本机结论外推至其他平台。',payload)
         cycle.write(folder/'input.json',payload)
         cycle.write(path,review)
     audit=cycle.read(path)

@@ -82,6 +82,44 @@ def compare_unroll(doc):
     return event(doc['arch']+'/4-vs-2',-3 if bad else 2 if good else 0,1,label,
                  gain_pct=medians,mad_pct=spread,wins=wins)
 
+def compare_eight(doc):
+    """Recompute all gains from paired times. Keep the existing 80% and 3 MAD gates."""
+    loop.check(doc['arch'] in ('arm64','aarch64') and doc['threads']==1
+               and doc['affinity']=='default','unexpected test environment')
+    loop.check((doc['baseline'],doc['candidate'])==('unroll4','unroll8'),'wrong comparison')
+    blocks=doc['blocks']
+    loop.check([b['seed'] for b in blocks]==list(range(84021,84026)),'unpaired seeds')
+    shapes={'224':[224**2], '448':[448**2], '7tiles':[546*364]+[448**2]*6,
+            '672':[672**2], 'wide':[1600*400]}
+    gains,spread,wins,control_ns,trial_ns={},{},{},{},{}
+    for shape,pixels in shapes.items():
+        pairs=[]
+        for block in blocks:
+            group=block['raw'][shape]
+            tiles=group['tiles']
+            loop.check([t['n'] for t in tiles]==[3*n for n in pixels],'wrong tile sizes')
+            loop.check(all(t['verified']==['baseline','unroll8'] for t in tiles),'unverified output')
+            part=group['pairs']['unroll8']
+            assess(part)
+            pairs.extend(part)
+        loop.check(len(pairs)==50,'requires 50 pairs per load')
+        values=[100*(1-p['b']/p['a']) for p in pairs]
+        gains[shape]=m=median(values)
+        spread[shape]=median(abs(x-m) for x in values)
+        wins[shape]=sum(x>0 for x in values)
+        control_ns[shape]=round(median(p['a'] for p in pairs),2)
+        trial_ns[shape]=round(median(p['b'] for p in pairs),2)
+    bad=any(wins[k]<=10 and gains[k]<-3*spread[k] for k in shapes)
+    good=all(wins[k]>=40 and gains[k]>3*spread[k] for k in shapes)
+    label='出现稳定回退' if bad else '全部负载通过' if good else '未确认全部负载的稳定优势'
+    return event(doc['arch']+'/8-vs-4',-3 if bad else 2 if good else 0,1,label,
+                 gain_pct={k:round(v,3) for k,v in gains.items()},
+                 mad_pct={k:round(v,3) for k,v in spread.items()},wins=wins,
+                 hypothesis_supported=all(v>0 for v in gains.values()),
+                 reference='unroll4',candidate='unroll8',pairs_per_load=50,
+                 output_verified=True,blocks=len(blocks),os=doc['os'],threads=1,
+                 affinity=doc['affinity'],median_a_ns=control_ns,median_b_ns=trial_ns)
+
 def measure(folder,r):
     name=r.get('name','')
     if r.get('kind')=='github-cpu':
@@ -94,6 +132,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='8-vs-4':
+        return [compare_eight(load(folder/'pairs.json'))]
     if name=='4-vs-2':
         return [compare_unroll(load(folder/'pairs.json'))]
     if name=='pair-table':

@@ -10,8 +10,9 @@ import loop
 import report
 
 # Local reviewed code only. A changed hypothesis needs its own test and evidence.
-LINKS={'jitter':'arrival','4-vs-2':'aarch64/unroll4'}
+LINKS={'8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
 TRIALS=[
+    ('8-vs-4','八路查表展开在五种负载上均优于四路吗？','eight_compare',('local_search.py',)),
     ('jitter','等均值 ±60 ms 抖动是否增大 A 的平均等待下界，同时 E 均值不变？','jitter',()),
     ('4-vs-2','四路查表展开在五种负载上均优于两路吗？','unroll_compare',('local_search.py',)),
     ('pair-table','双值联合查表能否用 512 KiB 表换取更低的查表时延？','pair_table',('local_search.py',)),
@@ -91,6 +92,9 @@ def proceed(args):
             loop.check(isinstance(data[k],str) and data[k].strip(),'missing result field')
         result.update(decision=data['decision'],next=data['next'],limits=data.get('limits','无卡研究'))
         result['feedback']=feedback.measure(folder,result)
+        if job['name']=='8-vs-4':
+            row=result['feedback'][0]
+            result['decision']=f"八路相对四路，{row['reason']}。奖励 {row['reward']}，惩罚 {row['punish']}。"
         if job['name']=='4-vs-2':
             result['decision']=result['feedback'][0]['reason']+'，四路相对两路，详见积分。'
     except Exception as exc:
