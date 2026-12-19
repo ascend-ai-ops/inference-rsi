@@ -111,6 +111,26 @@ def _mixed_inputs():
         return None
     return raw,stages
 
+def call_bounds(folder):
+    from omni.call_bounds_check import verify as check_bounds
+    base=loop.ROOT.parent/'tests/omni_gil/size16'
+    unknown=event('call-bounds',0,0,'计时、源码或完整匹配不足',verdict='undetermined')
+    logs=_mixed_inputs()
+    if logs is None:
+        return unknown
+    try:
+        refs=load(loop.DB/'1216-omni/source.json')
+        if any(loop.digest(base/k)!=refs[k] for k in ('E/affinity14.py','A/norm_live.py','A/adapter.py')):
+            return unknown
+    except (OSError,ValueError,KeyError,TypeError):
+        return unknown
+    checked=check_bounds(*logs,load(folder/'result.json'))
+    if checked is None:
+        return unknown
+    return event('call-bounds',0,1,'仅为同步同线程嵌套条件下的可行范围，不计性能收益',**checked,
+                 basis='逐轮为完整匹配数和四图调用内差额总和的上下界 ns。八轮合计除32得每图均值。相对原版变化取本组下界减原版上界，反向求上界。整段反例沿用线程 CPU 判据。',
+                 validated='本地复核原始96图、外层双时钟及包装源码。穷举四图包含匹配，用整段差额在调用内外分配独立复算。调用缺请求和线程标识、内部线程时钟。历史调度器与模型处理器版本不全，无法证实同线程。时钟先后采样。')
+
 def thread_clock(folder):
     from omni.thread_clock_check import verify as check_clocks
     logs=_mixed_inputs()
@@ -338,6 +358,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='call-bounds':
+        return [call_bounds(folder)]
     if name=='thread-clock':
         return [thread_clock(folder)]
     if name=='image-call':
