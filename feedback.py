@@ -111,6 +111,30 @@ def _mixed_inputs():
         return None
     return raw,stages
 
+def split_admission(folder):
+    from hashlib import sha256
+    from omni.capacity import FILES, PIN
+    from omni.split_admission_check import verify as check
+    doc=load(folder/'result.json')
+    unknown=event('split-admission',0,0,'源码或分流事件未核实，证据不足',verdict='undetermined')
+    try:
+        source=doc['source']
+        digests=source['hashes']
+        if set(digests)!=set(FILES) or source['limit']!=4 or source['version']!='0.2.0':
+            return unknown
+        actual=sha256(b''.join(k.encode()+bytes(1)+bytes.fromhex(digests[k]) for k in FILES)).hexdigest()
+        if actual!=PIN or source['fingerprint']!=PIN:
+            return unknown
+        checked=check(doc['trace'])
+    except (KeyError,TypeError,ValueError):
+        return unknown
+    if checked['verdict']=='undetermined':
+        return unknown
+    reason=('第五图先到，准入前分流使文本在首图放行前完成，增加一个调度控制线程'
+            if checked['verdict']=='supported' else '分流未通过事件顺序、任务完整性或线程预算检查')
+    return event('split-admission',0,1,reason,**checked,version=source['version'],fingerprint=actual,
+                 basis='固定指纹的真实 ThreadedSimpleScheduler。两组均为图片4加文本1工作线程，总准入5。先统一准入，再分流独立准入4和1。四图在途时文本池完成探针，再依次入队i4和t。锁内核实容量等待、四图运行及队列。early按首图放行前t的结果进输出队列裁决。positive要求仅放行i0后对应唤醒取件且i4开始，随后才放行其余图片。任务结果逐一核对，不用超时证明阻塞。仅计诊断分。')
+
 def capacity(folder):
     from hashlib import sha256
     from omni.capacity import FILES, PIN
@@ -421,6 +445,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='split-admission':
+        return [split_admission(folder)]
     if name=='capacity':
         return [capacity(folder)]
     if name=='parallel-parts':
