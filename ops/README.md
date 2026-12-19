@@ -187,6 +187,27 @@ with response:
 
 复测还会按场景、版本和请求角色比较输入重复次数的分布，防止以单个输入替代一组独立样本。重放场景可保留等量重复。摘要和重复次数无法证明设备缓存已命中或清空，实机需要独立采集缓存指标。
 
+### 诊断文本停顿与结束帧等待
+
+流式适配器与 HTTP 采集器在读取时统计非空文本事件。每条请求的 `stream_timing` 只保留文本块数 `text_chunks`、相邻文本块最大间隔 `max_gap_ns` 和最后文本到 `[DONE]` 的等待 `done_tail_ns`。角色通知、空增量、心跳和用量帧不计入文本块。带文本的结束事件仍计入。每个块可能含多个令牌，令牌数仍取自最终用量。TTFT、TPOT、E2E 的口径不变。
+
+策略可按角色增加 `stream_limits_ns`。每个受约束角色至少指定 `max_gap`、`done_tail` 中的一项，单位为纳秒，取非负整数，等于上限时达标。手工组装的波次需要保留 `stream_timing` 和文档顶层的 `"timing": "first_text_to_done"`。省略此策略时，沿用现有判定和统计字段。
+
+- 只有一个文本块时，最大间隔为空，结束等待仍可测。若要求检查最大间隔则暂停并提示补采。两个块在同一时刻到达时，实测间隔为 0。缺少所需记录不能触发回退。
+- 按角色统计每个请求的最大间隔和结束等待，报告可观测请求数、P95、最大值和超限数。演练通过负载条件复核后，单引擎及联合结果中的 `holdout_stream` 会列出复测两臂的统计。任一已配置指标超限，该请求不计入达标吞吐。原版和候选在同一角色、同一指标上均超限时，先复核基线和传输条件。
+- 这些时间包含网络、缓冲和客户端读取的影响。单独的文本块间隔不能证明模型逐令牌时延或设备瓶颈。规范化记录只能校验摘要和首尾时刻是否相容，原始 SSE 输入可重算各段间隔。
+
+以下合成命令将混跑短文本拆成两段。首轮间隔 4 ms，留出复测只把第二轮候选间隔改成 7 ms，末段至结束帧的等待由 6 ms 缩短至 3 ms。两次的首字和结束时刻不变。示例上限只用于测试。
+
+```sh
+mkdir -p runs/ops
+python3 -c 'import json; p=json.load(open("ops/example_slo.json")); p["stream_limits_ns"]={"short":{"max_gap":5000000,"done_tail":8000000}}; print(json.dumps(p))' > runs/ops/stream-policy.json
+python3 -m ops demo --fixture --short-gap-ns 4000000 > runs/ops/smooth.json
+python3 -m ops demo --holdout --short-gap-ns 7000000 > runs/ops/pause.json
+python3 -m ops suite runs/ops/smooth.json --policy runs/ops/stream-policy.json > runs/ops/smooth-review.json
+python3 -m ops plan runs/ops/smooth.json --review runs/ops/smooth-review.json --holdout runs/ops/pause.json --policy runs/ops/stream-policy.json
+```
+
 ### 独立工作树读取历史证据
 
 当运行代码的 Git 工作树与本机档案分开时，可用 `python3 -m ops replay --primary` 做一次复算。它只从同仓库主工作区读取档案和原始跟踪，取得共享读锁后复算，把 `runs/OPS.md` 和带摘要的快照写到当前工作树。两边任一处暂停、主工作区正在采集、锁或档案不存在时停止。此模式不能与 `--follow` 同时使用。复算器与代码摘要来自当前工作树，新增实验需要相应的复算器才能参与评分。

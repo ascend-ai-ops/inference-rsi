@@ -51,6 +51,8 @@ def rehearse(initial, holdout, frozen, policy):
         plans[side] = plan
         result['engines'][side] = dict(state=plan['state'], reasons=plan['reasons'],
                                        plan_sha256=pipeline.fingerprint(plan))
+        if 'holdout_stream' in plan:
+            result['engines'][side]['holdout_stream'] = plan['holdout_stream']
         if plan['state'] != 'manual_review':
             reasons.append(side + ':' + plan['state'])
     for plan in plans.values():

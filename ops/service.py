@@ -4,6 +4,7 @@ from collections import defaultdict
 from statistics import mean
 
 from loop import check
+from . import stream_timing
 from .placement import memory_floor, replica_requirements
 
 METRICS = ('ttft', 'tpot', 'e2e')
@@ -22,6 +23,7 @@ def validate_policy(policy):
         check(isinstance(role, str) and role and set(bounds) == set(METRICS), 'invalid SLO')
         check(all(type(x) in (int, float) and math.isfinite(x) and x > 0
                   for x in bounds.values()), 'invalid SLO limit')
+    stream_timing.validate_policy(policy)
 
 
 def times(row):
@@ -40,6 +42,7 @@ def summarize(waves, policy, devices):
     check(waves and waves[0], 'empty sample')
     roles = [r['role'] for r in waves[0]]
     by_role = defaultdict(list)
+    stream_limits = policy.get('stream_limits_ns', {})
     seen = set()
     elapsed = passed = count = tokens = 0
     prev = 0
@@ -57,6 +60,11 @@ def summarize(waves, policy, devices):
             sample = times(row)
             limits = policy['limits_ms'][role]
             sample['pass'] = all(sample[k] <= limits[k] for k in METRICS)
+            bounds = stream_limits.get(role, {})
+            observed = stream_timing.observation(row, bounds)
+            if bounds:
+                sample['stream'] = observed
+                sample['pass'] &= all(observed[k+'_ns'] <= limit for k, limit in bounds.items())
             by_role[role].append(sample)
             count += 1
             passed += int(sample['pass'])
@@ -73,6 +81,9 @@ def summarize(waves, policy, devices):
                             mean_ms={k: mean(x[k] for x in samples) for k in METRICS},
                             p95_ms={k: sorted(x[k] for x in samples)[math.ceil(.95*n)-1]
                                     for k in METRICS})
+        if role in stream_limits:
+            groups[role]['stream'] = stream_timing.summarize(
+                [x['stream'] for x in samples], stream_limits[role])
     return dict(requests=count, rounds=len(waves), passed=passed, seconds=seconds,
                 requests_s=count/seconds, output_tokens_s=tokens/seconds,
                 slo_requests_s=passed/seconds, per_device_slo_requests_s=passed/seconds/devices,
@@ -99,6 +110,12 @@ def compare(base, candidate, policy, devices):
             for metric in METRICS:
                 if alt[stat][metric] > ref[stat][metric]:
                     warnings.append(f'{role}.{stat}.{metric}')
+        if 'stream' in alt:
+            for metric in stream_timing.METRICS:
+                if alt['stream'][metric]['over_limit']:
+                    # The baseline must clear the same bound before attributing a regression.
+                    code = 'stream_control' if ref['stream'][metric]['over_limit'] else 'stream_slo'
+                    warnings.append(f'{code}:{role}:{metric}')
         if alt['passed'] < ref['passed']:
             warnings.append(f'{role}.slo_count')
     if b['slo_requests_s'] < a['slo_requests_s']:

@@ -12,8 +12,7 @@ from loop import check
 from .service import times
 from .cache import image_records
 from .placement import device_ids, device_memory
-
-STREAM_TIMING = 'first_text_to_done'
+from .stream_timing import STREAM_TIMING
 
 
 def _object(items):
@@ -57,6 +56,8 @@ def request(row, events):
     check(type(previous) is int and previous >= 0, 'invalid start time')
     output = hashlib.sha256()
     stream_id = first = end = finish = tokens = None
+    last_text = max_gap = None
+    text_chunks = 0
     prompt_count = cached_count = None
     final_prefix = False
     last_count = 0
@@ -89,6 +90,10 @@ def request(row, events):
             if text:
                 if first is None:
                     first = ns
+                else:
+                    max_gap = max(max_gap or 0, ns - last_text)
+                last_text = ns
+                text_chunks += 1
                 try:
                     output.update(text.encode('utf-8'))
                 except UnicodeEncodeError:
@@ -125,7 +130,8 @@ def request(row, events):
     check(first is not None and finish and tokens is not None and end is not None,
           'missing text, finish, final usage or DONE')
     result = dict(id=row['id'], role=row['role'], input=digest.lower(), output=output.hexdigest(),
-                  finish=finish, tokens=tokens, start_ns=row['start_ns'], first_ns=first, end_ns=end)
+                  finish=finish, tokens=tokens, start_ns=row['start_ns'], first_ns=first, end_ns=end,
+                  stream_timing=dict(text_chunks=text_chunks, max_gap_ns=max_gap, done_tail_ns=end-last_text))
     if cached_count is not None:
         check(final_prefix and prompt_count is not None and cached_count <= prompt_count,
               'missing final or invalid cached token count')

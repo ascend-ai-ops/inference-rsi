@@ -54,7 +54,8 @@ class AdapterTests(unittest.TestCase):
         row = converted['pairs'][0]['baseline'][0]
         self.assertEqual(row, dict(id='a0', role='text', input=self.row['input'],
                          output=hashlib.sha256('回答 out1'.encode()).hexdigest(),
-                         start_ns=0, first_ns=150000000, end_ns=162000000, tokens=2, finish='stop'))
+                         start_ns=0, first_ns=150000000, end_ns=162000000, tokens=2, finish='stop',
+                         stream_timing=dict(text_chunks=1, max_gap_ns=None, done_tail_ns=12000000)))
         result = evaluate(converted, self.policy)
         self.assertEqual(result['state'], 'inspect')
         self.assertEqual((result['baseline']['passed'], result['candidate']['passed']), (1, 2))

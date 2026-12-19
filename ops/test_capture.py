@@ -44,6 +44,7 @@ class CaptureTests(unittest.TestCase):
         result = read(Response(STREAM))
         self.assertEqual(result['output'], sha256('回答'.encode()).hexdigest())
         self.assertEqual((result['first_ns'], result['end_ns'], result['tokens']), (2, 5, 2))
+        self.assertEqual(result['stream_timing'], dict(text_chunks=2, max_gap_ns=1, done_tail_ns=2))
         self.assertNotIn('回答', json.dumps(result, ensure_ascii=False))
         self.assertNotIn('events', result)
 
@@ -118,3 +119,6 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(row['output'], sha256('回答'.encode()).hexdigest())
         self.assertLess(start, row['first_ns'])
         self.assertLess(row['first_ns'], row['end_ns'])
+        timing = row['stream_timing']
+        self.assertEqual(timing['text_chunks'], 2)
+        self.assertEqual(timing['max_gap_ns'] + timing['done_tail_ns'], row['end_ns'] - row['first_ns'])

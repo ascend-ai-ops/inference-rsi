@@ -47,7 +47,10 @@ def simulated_image_trace(doc):
             for row in pair[side] if row['role'] == 'image']
 
 
-def fixture(engine='vllm', holdout=False):
+def fixture(engine='vllm', holdout=False, *, short_gap_ns=None):
+    """Optionally split short text into two pieces without changing total latency."""
+    if short_gap_ns is not None:
+        check(type(short_gap_ns) is int and 0 <= short_gap_ns <= 8_000_000, 'invalid synthetic gap')
     docs = []
     for scene, roles in SCENES.items():
         service = dict(engine=engine, model='fixture', baseline='original', candidate='proposal',
@@ -64,6 +67,13 @@ def fixture(engine='vllm', holdout=False):
                 pair[side] = [stream(f'{label}-{scene}-{n}-{j}{window}', role, start+2*j,
                                      100 if label == 'A' else 85, completion=engine == 'sglang')
                               for j, role in enumerate(roles)]
+                if short_gap_ns is not None and 'short' in roles:
+                    gap = short_gap_ns if n == 1 and side == 'candidate' else 4_000_000
+                    events = pair[side][roles.index('short')]['events']
+                    index = 0 if engine == 'sglang' else 1
+                    first, line = events[index]
+                    events[index:index+1] = [[first, line.replace('"ok"', '"o"')],
+                                             [first + gap, line.replace('"ok"', '"k"')]]
             pairs.append(pair)
         docs.append(dict(schema='ops-sse-v1', service=service, pairs=pairs, nodes=[
             dict(node='node-a', platform='kp', device='910B2', free_cores=16, free_devices=1)]))
@@ -190,6 +200,22 @@ def smoke():
           and spread['arrival']['mixed']['max_spread_ns'] == 120, 'joint tolerance bypass')
     checks.update(joint_rehearsal=joint['state'], joint_output_drift=changed_output['state'],
                   joint_arrival_spread=spread['state'])
+
+    streaming = dict(policy, stream_limits_ns=dict(short=dict(max_gap=5_000_000, done_tail=8_000_000)))
+    smooth = fixture(short_gap_ns=4_000_000)
+    smooth_review = run(smooth, streaming)
+    check(smooth_review['review']['state'] == 'manual_review', 'stream timing positive control')
+    stalled = plan(smooth, smooth_review, streaming, fixture(holdout=True, short_gap_ns=7_000_000))
+    check(stalled['state'] == 'rollback_review' and 'mixed:warning:stream_slo:short:max_gap' in stalled['reasons'],
+          'content pause not detected')
+    tail = run(fixture('sglang', short_gap_ns=1_000_000), streaming)['review']
+    check(tail['state'] == 'hold' and 'mixed:warning:stream_slo:short:done_tail' in tail['reasons'],
+          'long completion tail not detected')
+    unknown = plan(smooth, smooth_review, streaming, fixture(holdout=True))
+    check(unknown['state'] == 'hold' and unknown['suggestion']['topic'] == 'stream_evidence'
+          and unknown['rollback'] is None, 'single chunk reported as a measured gap')
+    checks.update(stream_limits=smooth_review['review']['state'], stream_pause=stalled['state'],
+                  stream_tail=tail['state'], stream_gap_unobserved=unknown['state'])
 
     def must_hold(name, case):
         report = run(case, policy)['review']
@@ -346,6 +372,7 @@ def smoke():
                 rehearsal_sha256=fingerprint([replay, success, alarm, shifted, drift, frozen, moved,
                                                registered, partial_pool, replaced, qualified, swapped,
                                                stable, too_small, changed, aligned, divergent,
-                                               permuted, image_drift, joint, changed_output, spread]),
+                                               permuted, image_drift, joint, changed_output, spread,
+                                               smooth_review, stalled, tail, unknown]),
                 receipt_sha256=fingerprint(receipt), completion_sha256=fingerprint(completion),
                 auto_promote=False)

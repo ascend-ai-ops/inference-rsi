@@ -1,5 +1,5 @@
 """Read-only release review across matched service scenarios and node inventories."""
-from . import contract, placement
+from . import contract, placement, stream_timing
 from .service import validate_policy
 
 
@@ -37,6 +37,7 @@ def evaluate_suite(docs, policy, required_scenarios):
     result['policy_name'] = policy['name']
     inventories = []
     seen = set()
+    unmeasured = set()
     identity = None
     consistent = True
     for index, doc in enumerate(docs):
@@ -51,6 +52,11 @@ def evaluate_suite(docs, policy, required_scenarios):
                 continue
             seen.add(scene)
             score = contract.evaluate(doc, policy)
+        except stream_timing.MissingEvidence:
+            unmeasured.add(scene)
+            consistent = False
+            reasons.append(f'stream_evidence:{scene}')
+            continue
         except INVALID:
             # Never reflect request content from parsing errors in a decision.
             consistent = False
@@ -95,7 +101,7 @@ def evaluate_suite(docs, policy, required_scenarios):
             else:
                 reasons.append(f'no_capacity:{scene}')
 
-    missing = set(required_scenarios) - scenarios.keys()
+    missing = set(required_scenarios) - scenarios.keys() - unmeasured
     reasons.extend(f'missing_scenario:{s}' for s in sorted(missing))
     common, blocker = placement.intersect(inventories)
     if not blocker and consistent and not missing and len(inventories) == len(docs):

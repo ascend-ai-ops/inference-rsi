@@ -20,6 +20,7 @@ def main():
     demo.add_argument('--fixture', action='store_true', help='输出合成输入用于复算')
     demo.add_argument('--holdout', action='store_true', help='输出独立留出合成输入')
     demo.add_argument('--engine', choices=('vllm', 'sglang'), help='选择合成输入的流式格式')
+    demo.add_argument('--short-gap-ns', type=int, help='混跑第二轮候选短文本的两段间隔，单位纳秒')
     engines = commands.add_parser('parity', help='复算两份独立记录，逐请求核对跨引擎一致性')
     engines.add_argument('left', type=Path)
     engines.add_argument('right', type=Path)
@@ -51,9 +52,9 @@ def main():
     if args.action == 'demo':
         if args.holdout and args.fixture:
             parser.error('请一次只生成一个窗口。')
-        if args.engine and not (args.fixture or args.holdout):
-            parser.error('选择引擎时请指定 --fixture 或 --holdout。')
-        result = (scenarios.fixture(args.engine or 'vllm', holdout=args.holdout)
+        if (args.engine or args.short_gap_ns is not None) and not (args.fixture or args.holdout):
+            parser.error('选择引擎或文本间隔时请指定 --fixture 或 --holdout。')
+        result = (scenarios.fixture(args.engine or 'vllm', holdout=args.holdout, short_gap_ns=args.short_gap_ns)
                   if args.fixture or args.holdout else scenarios.smoke())
     elif args.action == 'parity':
         inputs = [pipeline.read(p) for p in (args.left, args.left_review, args.right,

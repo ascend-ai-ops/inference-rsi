@@ -36,6 +36,18 @@ _PLANS = {
         '跨场景和复测窗口的共同资源能否在指定数量的节点失效后仍容纳目标副本？',
         '候选放置位置，固定平台、卡型、单副本需求、副本目标和失效节点数。',
         '设备重复计数、缺少要求的拓扑或逐卡证据、共同容量或失效后剩余容量上界不足时停止归因。'),
+    'stream_evidence': (
+        '每个受约束的请求是否有相同计时口径的非空文本块和结束帧记录？',
+        '流式采集，固定请求和服务版本。',
+        '计时终点不明、缺少记录或要求检查间隔却只观察到一段文本时停止归因。'),
+    'stream_control': (
+        '固定客户端和分块策略后，原版能否稳定满足文本间隔与末段等待上限？',
+        '重复采集原版，保持请求、到达时间和超时配置不变。',
+        '原版和候选在同一角色的同一指标上均超限时，先复核基线和传输条件。'),
+    'stream_slo': (
+        '同一采集条件下，候选是否仍会出现过长的文本块间隔或末段等待？',
+        '服务版本，固定客户端、请求、分块策略和时间上限。',
+        '候选仍有请求超限时保留原版。客户端观测不能单独定位模型或设备瓶颈。'),
     'slo': (
         '同机同负载复测时，候选能否让各角色的每个请求都达标？',
         '服务版本，沿用已冻结的各角色时延上限。',
@@ -82,12 +94,16 @@ def _topic(review):
                 codes.add('cache')
             if detail == 'warning:arrival_mismatch':
                 codes.add('arrival_mismatch')
+            if detail.startswith(('warning:stream_slo:', 'warning:stream_control:')):
+                codes.add(detail.split(':')[1])
             if detail == 'warning:unbalanced_order':
                 return 'evidence'
         else:
             codes.add(prefix)
     if codes & {'invalid_required_scenarios', 'invalid_policy'}:
         return 'policy'
+    if 'stream_evidence' in codes:
+        return 'stream_evidence'
     if codes & {'no_evidence', 'invalid_evidence', 'missing_scenario', 'duplicate_scenario'}:
         return 'evidence'
     if 'service_mismatch' in codes:
@@ -101,12 +117,15 @@ def _topic(review):
         return 'cache'
     if 'unmatched' in codes:
         return 'input'
+    if 'stream_control' in codes:
+        return 'stream_control'
     if 'output_mismatch' in codes:
         return 'output'
     if codes & BLOCKERS:
         return 'capacity'
-    if 'slo' in codes:
-        return 'slo'
+    for topic in ('stream_slo', 'slo'):
+        if topic in codes:
+            return topic
     if 'insufficient' in codes:
         return 'evidence'
     if codes & {'warning', 'retest'}:

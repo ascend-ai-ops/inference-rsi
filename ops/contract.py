@@ -2,7 +2,7 @@
 from loop import check
 from .service import compare
 from .placement import fit as fit  # Public API for single-document callers.
-from . import cache
+from . import cache, stream_timing
 
 
 def arrival_profile(pairs):
@@ -68,6 +68,9 @@ def evaluate(doc, policy):
                 check(row['start_ns'] >= previous_end, 'timestamps contradict AB/BA order')
             previous_end = max(r['end_ns'] for r in wave)
     result = compare(base, candidate, policy, service['devices'])
+    if (policy.get('stream_limits_ns', {}).keys() & result['candidate']['roles'].keys()
+            and doc.get('timing') != stream_timing.STREAM_TIMING):
+        raise stream_timing.MissingEvidence('unknown streaming endpoint')
     arrival = arrival_stats(policy, arrival_profile(doc['pairs']))
     result['arrival'] = arrival
     if arrival['over_limit']:

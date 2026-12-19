@@ -63,6 +63,9 @@ def _plan(initial, policy, holdout):
     check(frozen['source'] == observed['source'], 'source mismatch')
     new = observed['review']
     result['holdout_sha256'] = pipeline.fingerprint(observed)
+    if any(r.startswith('stream_evidence:') for r in new['reasons']):
+        result.update(reasons=list(new['reasons']), suggestion=suggestion('stream_evidence'))
+        return result
     if (new.get('service') != ref.get('service') or
             new.get('required_scenarios') != ref['required_scenarios'] or
             set(new['scenarios']) != set(ref['scenarios'])):
@@ -101,6 +104,12 @@ def _plan(initial, policy, holdout):
         result['reasons'].append('prompt_profile_changed')
         result['suggestion'] = suggestion('holdout_conditions')
         return result
+    if 'stream_limits_ns' in policy:
+        for scene, data in new['scenarios'].items():
+            stats = {role: dict(baseline=data['baseline']['roles'][role]['stream'], candidate=group['stream'])
+                     for role, group in data['candidate']['roles'].items() if 'stream' in group}
+            if stats:
+                result.setdefault('holdout_stream', {})[scene] = stats
     if new['state'] == 'hold':
         result.update(suggestion=propose(observed), reasons=list(new['reasons']))
         if any(r.split(':')[0] in placement.BLOCKERS for r in new['reasons']):
@@ -108,7 +117,7 @@ def _plan(initial, policy, holdout):
                 result['replica_capacity'] = dict(new['replica_capacity'], scope='holdout')
             result['suggestion'] = suggestion('capacity')
             return result
-        if result['suggestion']['topic'] not in ('slo', 'regression', 'output'):
+        if result['suggestion']['topic'] not in ('slo', 'stream_slo', 'regression', 'output'):
             return result
     # Receipts deliberately omit device identities. Rejoin all source inventories,
     # including a held window, before attributing drift to a service revision.

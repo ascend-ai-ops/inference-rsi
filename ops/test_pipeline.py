@@ -17,6 +17,8 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(result['checks'], dict(complete='manual_review', completion_parity='matched',
             engine_output_drift='hold', engine_request_order='hold', engine_image_drift='hold',
             joint_rehearsal='manual_review', joint_output_drift='hold', joint_arrival_spread='hold',
+            stream_limits='manual_review', stream_pause='rollback_review', stream_tail='hold',
+            stream_gap_unobserved='hold',
             mixed_short_regression='hold', output_mismatch='hold', no_capacity='hold',
             numa_fragmented='hold', numa_colocated='manual_review', holdout_numa_changed='hold',
             duplicate_device='hold', partial_device_pool='manual_review', holdout_device_replacement='hold',
