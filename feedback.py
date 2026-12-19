@@ -111,6 +111,47 @@ def _mixed_inputs():
         return None
     return raw,stages
 
+def queued_cancel(folder):
+    from omni import capacity, text_route, segmented_text
+    from omni.queued_cancel import inputs, fingerprint
+    from omni.queued_cancel_check import verify as check
+    unknown=event('queued-cancel',0,0,'固定源码、分类或取消事件证据不足',verdict='undetermined')
+    doc=load(folder/'result.json')
+    if 'blocker' in doc:
+        return unknown
+    try:
+        _,source=capacity.sources(loop.ROOT)
+        ns,_=text_route.reference(loop.ROOT)
+        pin='40a54fe69aa147f6e480cf16201d15cfc9fe21f48f0b2602dc0fc1f4d292ef1a'
+        if (doc['scheduler']!=source['fingerprint'] or doc['version']!=source['version']
+                or doc['entry']!=text_route.PIN or doc['classifier']!=pin
+                or loop.digest(Path(segmented_text.__file__))!=pin):
+            return unknown
+        fixtures=list(inputs(ns))
+        if ''.join(p.request_id for p in fixtures)!='qrsuvwxy':
+            return unknown
+        digests={p.request_id:fingerprint(p) for p in fixtures}
+        paths={p.request_id:('text' if segmented_text.eligible(p.request) else 'image') for p in fixtures}
+        if (doc['inputs']!={'control':digests,'candidate':digests}
+                or set(k for k,v in paths.items() if v=='text')!={'w','y'}
+                or len(set(digests.values()))!=2):
+            return unknown
+        trace=doc['trace']
+        checked=check(trace)
+        if checked['verdict']=='undetermined':
+            return unknown
+        summary={}
+        for arm,data in trace.items():
+            summary[arm]={k:data[k] for k in ('limits','before','after','final','joined')}
+            summary[arm]['order']=[' '.join(step) for step in data['events']]
+    except (ValueError,TypeError,KeyError,OSError,AttributeError,IndexError):
+        return unknown
+    pins={k:doc[k] for k in ('version','scheduler','entry','classifier')}
+    return event('queued-cancel',0,1,**checked,review=summary,pins=pins,classifications=paths,
+                 basis='qrsu 四图保持占用，v 第五图，w 短文本，x 继任图，y 继任文。固定入口重建两组相同输入并逐项核对摘要。'
+                       '实际阶段入口用 segmented_text.eligible 判队列。锁内快照，drop 为真实取消标记消费，publish 为出队列写入，'
+                       'drain 为调度及工作线程退出后的实取结果。只计本机合成诊断证据。')
+
 def segmented_text(folder):
     from omni.segments_trial import PIN, read_frozen, measure as replay, score, evidence
     unknown=event('segmented-text',0,0,'冻结数据、真实分支或独立复核不足',verdict='undetermined')
@@ -498,6 +539,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='queued-cancel':
+        return [queued_cancel(folder)]
     if name=='segmented-text':
         return [segmented_text(folder)]
     if name=='text-route':
