@@ -53,6 +53,13 @@ def audit(data):
     payload=dict(question=cycle.read(source/'proposal.json')['answer'],
                  criteria=cycle.read(source/'review.json')['answer'],summary=row,
                  scope=cycle.read(source/'record.json')['limits'])
+    if row['topic']=='jitter':
+        # Same approved trial. Supply the signed offsets missing from the first review.
+        doc=cycle.read(source/'result.json')
+        payload['basis']='上一轮 arrival 汇总 wait_ms 取延后 60 ms 的组，本次固定组取原派发 0 ms。d 为首图预处理结束减原短文本派发，单位 ns。delta_sum_ns 为抖动减固定，正为等待增加。固定每轮重复两次，抖动每轮 ±60 ms 各一次。'
+        payload['signed_offsets_ns']={k:[x['signed_ns'] for x in g['pairs']] for k,g in doc['groups'].items()}
+        payload['max_ms']={k:[g['control']['max_ms'],g['jitter']['max_ms']] for k,g in doc['groups'].items()}
+        payload['compare_delayed_60ms']={k:sum(max(v-60000000,0) for v in a)/8e6 for k,a in payload['signed_offsets_ns'].items()}
     folder=HOME/('audit-'+cycle.key([payload,MODELS['review']]))
     folder.mkdir(parents=True,exist_ok=True)
     path=folder/'audit.json'
