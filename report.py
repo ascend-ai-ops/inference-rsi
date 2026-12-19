@@ -29,6 +29,13 @@ def refresh():
                 refs.append(f'[{title}](../archive/{path.parent.name}/{name})')
         rows.append('| '+' | '.join([label,show(t.get('kind','历史')),show(row),' · '.join(refs)])+' |')
     lines=['# Omni 推理优化记录','', '状态按最近一次运行更新，时间为北京时间。','']
+    if (runs/'FEEDBACK.md').exists():
+        lines.append('[奖励与惩罚](FEEDBACK.md)')
+    if (runs/'council/LATEST.md').exists():
+        lines.append('[模型研究提案与独立复核](council/LATEST.md)')
+    if (runs/'council/AUDIT.md').exists():
+        lines.append('[结果审核](council/AUDIT.md)')
+    lines.append('')
     if state.get('pending'):
         lines.append('待取回的远端任务 '+state['pending']['id'])
     for k,v in devices.items():

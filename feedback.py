@@ -1,0 +1,148 @@
+"""Evidence-level credits and penalties. No candidate-supplied decisions are scored."""
+from collections import defaultdict
+from pathlib import Path
+import json
+from statistics import median
+import zipfile
+
+import loop
+from omni.local_search import assess
+from omni.score import evaluate
+
+VERSION='omni-reward-v1'
+
+def load(p):
+    return json.loads(p.read_text())
+
+def verify(folder):
+    manifest=load(folder/'manifest.json')
+    for k,h in manifest.items():
+        loop.check(Path(k).name==k and loop.digest(folder/k)==h,'archive drift')
+    loop.check(set(manifest)=={p.name for p in folder.iterdir() if p.is_file()}-{'manifest.json'},'manifest incomplete')
+
+def event(topic,utility,knowledge,reason,**values):
+    return dict(topic=topic,reward=max(0,utility),punish=max(0,-utility),
+                evidence=knowledge,reason=reason,**values)
+
+def micro(topic,raw,fn):
+    loop.check({'7tiles','224','448'}<=set(raw),'missing shape')
+    stats={k:assess(v['pairs'][fn]) for k,v in raw.items()}
+    gains={k:round(v['median_gain_pct'],3) for k,v in stats.items()}
+    if any(v['median_gain_pct']<0 and v['wins']<=2 for v in stats.values()):
+        return event(topic,-3,1,'微测出现稳定回退，原方案降权',gain_pct=gains)
+    if all(not v['rejection'] for v in stats.values()):
+        return event(topic,2,1,'逐负载微测通过，仅作同类复测线索',gain_pct=gains)
+    return event(topic,0,0,'波动或方向不一致，暂不计分',gain_pct=gains)
+
+def github(folder,arch):
+    with zipfile.ZipFile(folder/(arch+'.zip')) as z:
+        def doc(suffix):
+            names=[k for k in z.namelist() if k.endswith('/search/'+suffix)]
+            loop.check(len(names)==1,'expected one report')
+            return json.loads(z.read(names[0]))
+        confirm=any(n.endswith('/search/confirm.json') for n in z.namelist())
+        data=doc('confirm.json' if confirm else 'holdout.json')
+        cloud=json.loads(z.read('cloud.json'))
+        loop.check(cloud['arch']==arch and cloud['commit']==load(folder/'record.json')['commit'],'host mismatch')
+        name='unroll4' if confirm else data['nominee']
+        events=[micro(arch+'/'+name,data['raw'],name)]
+        if confirm and data['exact_baseline']:
+            events.append(event(arch+'/unchanged',0,0,'复用原函数，测量波动不计收益'))
+        return events
+
+def service(score):
+    if not score['valid_output']:
+        return event('npu/batch',-6,0,'输出不一致，阻断采纳')
+    status=score['status']
+    if status=='regression':
+        return event('npu/batch',-4,1,'混跑指标出现回退，保留反例')
+    if status=='review':
+        return event('npu/batch',3,1,'同机混跑待复核，未判定鲲鹏亲和')
+    return event('npu/batch',0,0,'不足以判定')
+
+def compare_unroll(doc):
+    blocks=doc['blocks']
+    loop.check([b['seed'] for b in blocks]==[42021,42022,42023],'unpaired seeds')
+    medians={}
+    wins={}
+    spread={}
+    for shape in ('224','448','7tiles','672','wide'):
+        groups=[b['raw'][shape] for b in blocks]
+        for g in groups:
+            loop.check(g['tiles'] and all(set(t['verified'])=={'baseline','unroll4'} for t in g['tiles']),'unverified output')
+            assess(g['pairs']['unroll4'])
+        values=[100*(1-p['b']/p['a']) for g in groups for p in g['pairs']['unroll4']]
+        m=median(values)
+        medians[shape]=round(m,3)
+        spread[shape]=round(median(abs(x-m) for x in values),3)
+        wins[shape]=sum(x>0 for x in values)
+    bad=any(wins[k]<=6 and medians[k]<-3*spread[k] for k in wins)
+    good=all(wins[k]>=24 and medians[k]>3*spread[k] for k in wins)
+    label='出现稳定回退' if bad else '全部负载通过' if good else '未确认全部负载的稳定优势'
+    return event(doc['arch']+'/4-vs-2',-3 if bad else 2 if good else 0,1,label,
+                 gain_pct=medians,mad_pct=spread,wins=wins)
+
+def measure(folder,r):
+    name=r.get('name','')
+    if r.get('kind')=='github-cpu':
+        return github(folder,'aarch64')+github(folder,'x86_64')
+    if r.get('kind')=='online':
+        if not all((folder/k).exists() for k in ('mixed.raw','bench.json','exit.code')) or (folder/'exit.code').read_text().strip()!='0':
+            return [event('npu/batch',0,0,'采集未完成，等待复核')]
+        return [service(evaluate(load(folder/'bench.json'),[json.loads(l) for l in (folder/'mixed.raw').read_text().splitlines()]))]
+    if r.get('kind')!='codex':
+        return []
+    if r.get('error'):
+        return [event(name,-1,0,'执行异常，先修复')]
+    if name=='4-vs-2':
+        return [compare_unroll(load(folder/'pairs.json'))]
+    if name=='pair-table':
+        return [micro(name,load(folder/'holdout.json')['raw'],'packed')]
+    doc=load(folder/'result.json')
+    if name=='pair-locality':
+        ratios=[]
+        for row in doc['rows']:
+            med={k:assess(v)['b_ns_median'] for k,v in row['pairs'].items()}
+            ratios.append(round(100*(1-med['256']/med['65536']),2))
+        loop.check(len(ratios)==2,'missing repetition')
+        return [event(name,0,1,'仅为合成输入顺序的敏感性分析',reduction_pct=ratios)]
+    if name=='arrival' and doc['state']=='ok':
+        from omni.arrival import analyze
+        src=loop.ROOT.parent/'tests/omni_gil/size16/E'
+        if not src.exists():
+            return [event(name,0,0,'无原始日志')]
+        actual=analyze(src,loop.DB/'1216-omni/source.json')
+        loop.check(actual['groups']==doc['groups'],'arrival evidence mismatch')
+        return [event(name,0,1,'固定时序反事实，不能计入 TTFT 收益',
+                      wait_ms={g:v['offsets']['60']['mean_ms'] for g,v in doc['groups'].items()})]
+    return [event(name,0,0,'需独立复算适配器，禁止自行申报收益')]
+
+def ledger(db):
+    rows=[]
+    seen=set()
+    for p in sorted(db.glob('*/record.json')):
+        r=load(p)
+        if r.get('kind') not in ('online','codex','github-cpu'):
+            continue
+        verify(p.parent)
+        identity=r.get('trial_key') or r.get('commit') or r.get('protocol') or p.parent.name
+        if identity in seen:
+            continue
+        seen.add(identity)
+        for item in measure(p.parent,r):
+            rows.append(dict(run=p.parent.name,**item))
+    totals=defaultdict(int)
+    for item in rows:
+        totals[item['topic']]+=item['reward']-item['punish']
+    # Diagnostic progress can earn one credit per direction. Never offset a regression.
+    for topic in totals:
+        if totals[topic]==0:
+            totals[topic]=max(x['evidence'] for x in rows if x['topic']==topic)
+    return dict(version=VERSION,events=rows,priority=dict(totals),auto_promote=False)
+
+def render(data):
+    rows=['# RSI 研究反馈','','仅用于选题，数值不代表性能百分比。惩罚列记录扣分绝对值。','',
+          '|实验方向|奖励|惩罚|证据分|依据|','|---|---:|---:|---:|---|']
+    for x in data['events']:
+        rows.append(f"|[{x['topic']}](../archive/{x['run']}/record.json)|{x['reward']}|{x['punish']}|{x['evidence']}|{x['reason']}|")
+    return '\n'.join(rows)+'\n'

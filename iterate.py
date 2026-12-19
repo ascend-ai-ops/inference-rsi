@@ -4,16 +4,22 @@ import os
 from pathlib import Path
 
 import cycle
+import council
+import feedback
 import loop
 import report
 
 # Local reviewed code only. A changed hypothesis needs its own test and evidence.
+LINKS={'4-vs-2':'aarch64/unroll4'}
 TRIALS=[
+    ('4-vs-2','四路查表展开在五种负载上均优于两路吗？','unroll_compare',('local_search.py',)),
     ('pair-table','双值联合查表能否用 512 KiB 表换取更低的查表时延？','pair_table',('local_search.py',)),
     ("pair-locality","同一索引集合按表项分组是否降低双值查表时延？","locality",("pair_table.py","local_search.py")),
     ("arrival","固定图像处理时序，短文本晚派发 60 ms 能否等到空闲线程？","arrival",("../offline.py",)),
 ]
-def pending(trials,root,db):
+def pending(trials,root,db,priority=None):
+    priority=priority or {}
+    trials=sorted(trials,key=lambda t:-priority.get(LINKS.get(t[0],t[0]),0))
     known={cycle.read(p).get('trial_key') for p in db.glob('*/record.json')}
     for name,hyp,script,deps in trials:
         files=[root/'omni'/f for f in (script+'.py',*deps)]
@@ -44,14 +50,35 @@ def proceed(args):
     if parent!=last and cycle.read(loop.DB/parent/'record.json',{}).get('kind')=='online':
         print('DEVICE_REVIEW',parent)
         return
-    job=pending(TRIALS,loop.ROOT,loop.DB)
+    credits=council.refresh()
+    job=pending(TRIALS,loop.ROOT,loop.DB,credits['priority'])
     if not job:
+        if args.models and not args.no_network:
+            council.run(credits)
         print('NEEDS_HYPOTHESIS',state.get('next','请检查已有证据并设计一个新实验。'))
         return
+    approval=None
+    if job['name'] not in LINKS and job['name'] not in ('pair-table','pair-locality','arrival'):
+        raise ValueError('Register the reviewed topic in LINKS before running a new experiment')
+    if job['name'] in LINKS:
+        approval=cycle.read(council.HOME/'current.json',{})
+        if (approval.get('topic')!=LINKS[job['name']] or approval.get('verdict')!='test'
+                or cycle.read(council.HOME/approval['id']/'evidence.json',{})!=credits):
+            if args.models and not args.no_network:
+                council.run(credits)
+            print('REVIEW_REQUIRED',job['name'])
+            return
+        receipt=council.HOME/approval['id']
+        loop.check(cycle.read(receipt/'evidence.json')==credits,'stale review')
+        loop.check(cycle.read(receipt/'review.json')['answer']['verdict']=='test','proposal not approved')
     folder=cycle.RUN/cycle.uid()
     folder.mkdir(mode=0o700)
     scripts=job.pop('files')
     result=dict(job,parent=parent,kind='codex',auto_promote=False)
+    if approval:
+        result['council']=approval
+        for key in ('proposal','review','evidence'):
+            cycle.write(folder/(key+'.json'),cycle.read(receipt/(key+'.json')))
     try:
         if (cycle.RUN/parent/'tests.txt').exists() and last!=parent:
             (folder/'tests.txt').write_bytes((cycle.RUN/parent/'tests.txt').read_bytes())
@@ -62,18 +89,24 @@ def proceed(args):
         for k in ('decision','next'):
             loop.check(isinstance(data[k],str) and data[k].strip(),'missing result field')
         result.update(decision=data['decision'],next=data['next'],limits=data.get('limits','无卡研究'))
+        result['feedback']=feedback.measure(folder,result)
+        if job['name']=='4-vs-2':
+            result['decision']=result['feedback'][0]['reason']+'，四路相对两路，详见积分。'
     except Exception as exc:
         result.update(decision='实验未完成，检查运行记录。',next='先修复当前失败，再继续。',error=type(exc).__name__)
-        result.pop('trial_key')
+        # Keep the failed candidate key until source or evidence changes.
         cycle.remember(folder,result,[*scripts,*folder.glob('*')])
         raise
     cycle.remember(folder,result,[*scripts,*folder.glob('*'),Path(__file__)])
     cycle.finish(state,folder,result)
     print('TRIAL_RECORDED',folder.name)
+    if approval and args.models and not args.no_network:
+        council.audit(council.refresh())
 
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--wait',type=int,default=0,choices=range(1001),metavar='SECONDS')
+    parser.add_argument('--models',action='store_true')
     parser.add_argument('--offline',action='store_true')
     parser.add_argument('--no-network',action='store_true')
     args=parser.parse_args()
@@ -87,6 +120,7 @@ def main():
         try:
             proceed(args)
         finally:
+            council.refresh()
             report.refresh()
 if __name__=='__main__':
     main()
