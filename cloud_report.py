@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import platform
 import subprocess
+from omni import confirm
 from cycle import RUN, read, write
 
 def main():
@@ -11,9 +12,10 @@ def main():
     result=read(RUN/state['search_id']/'search/result.json')
     cpu=subprocess.check_output(['lscpu'],text=True,env={**os.environ,'LC_ALL':'C'})
     name=next((s.split(':',1)[1].strip() for s in cpu.splitlines() if s.startswith('Model name:')),'unknown')
+    validation=confirm.run(RUN/state['search_id']/'search')
     selected=result['nominee']
     doc=dict(arch=platform.machine(),cpu=name,commit=os.environ.get('GITHUB_SHA'),
-             scope=result['scope'],candidate=selected,accepted=result['accepted'],
+             scope=result['scope'],validation={k:v for k,v in validation.items() if k!='raw'},candidate=selected,accepted=result['accepted'],
              holdout=result['holdout'][selected],files=result['files'],decision=result['decision'])
     write(RUN/'cloud.json',doc)
     print('CPU_ONLY '+json.dumps(doc,ensure_ascii=False))
@@ -23,6 +25,9 @@ def main():
         print('|Input|Median reduction|Faster pairs|\n|---|---:|---:|',file=f)
         for k,v in doc['holdout'].items():
             print(f"|{k}|{v['median_gain_pct']:.2f}%|{v['wins']}/10|",file=f)
+        print('\nFixed follow-up route',validation['choice'],'\n',file=f)
+        for k,v in validation['summary']['route'].items():
+            print(f"- {k}: {v['median_gain_pct']:.2f}% paired median reduction",file=f)
         print('\nSynthetic CPU inputs only. No NPU, model serving or TTFT measurement.',file=f)
 
 if __name__=='__main__':

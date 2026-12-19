@@ -100,3 +100,14 @@ class CheckCycle(unittest.TestCase):
         a={'device':'910B2','valid_output':True}
         b={'device':'910B2C','valid_output':True}
         self.assertIn('芯片型号未对齐',paired(a,b)['reasons'])
+
+    def test_quota_and_route(self):
+        from cloud import budget
+        from omni.confirm import select
+        row=dict(sku='actions_linux',unitType='minutes',grossAmount=2.38,netAmount=0)
+        self.assertEqual(budget([row]),2.38)
+        for bad in [dict(grossAmount=9),dict(netAmount=1),dict(sku='unknown')]:
+            with self.assertRaises(ValueError):
+                budget([{**row,**bad}])
+        self.assertEqual(select('aarch64'),'unroll4')
+        self.assertEqual(select('x86_64'),'baseline')
