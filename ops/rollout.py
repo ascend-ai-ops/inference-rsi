@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 import re
 
 from loop import check
-from . import pipeline
+from . import pipeline, placement
 from .contract import arrival_profile, arrival_stats
 from .next_review import propose, suggestion
 
@@ -83,20 +83,30 @@ def plan(bundle, receipt, policy, holdout=None):
     if result['reasons']:
         result['suggestion'] = suggestion('cache')
         return result
+    # A held window exposes no placement suggestions. Recompute its bounds before
+    # ascribing a regression to a revision, even when the node name is unchanged.
+    inventories = [ref['eligible_nodes']]
     if new['state'] == 'hold':
         result.update(suggestion=propose(observed), reasons=list(new['reasons']))
-        if result['suggestion']['topic'] in ('slo', 'regression', 'output'):
-            result.update(state='rollback_review', rollback=ref['rollback'])
+        if any(r.split(':')[0] in ('invalid_inventory', 'no_capacity', 'missing_numa',
+                                   'no_common_node', 'no_common_numa') for r in new['reasons']):
+            result['suggestion'] = suggestion('capacity')
+            return result
+        if result['suggestion']['topic'] not in ('slo', 'regression', 'output'):
+            return result
+        inventories.extend(placement.fit(ref['service'], doc['nodes'],
+                                          require_numa=policy.get('require_numa', False))
+                           for doc in holdout['documents'])
+    else:
+        inventories.append(new['eligible_nodes'])
+    common, blocker = placement.intersect(inventories)
+    if blocker:
+        result['reasons'].append('node_changed' if blocker == 'no_common_node' else blocker)
+        result['suggestion'] = suggestion('capacity')
         return result
-    # Conservative capacity across the original observation and the shadow window.
-    bounds = {p['node']: p['resource_upper_bound'] for p in ref['eligible_nodes']}
-    for item in new['eligible_nodes']:
-        name = item['node']
-        if name in bounds:
-            result['eligible_nodes'].append(dict(node=name, resource_upper_bound=min(
-                bounds[name], item['resource_upper_bound'])))
-    if not result['eligible_nodes']:
-        result['reasons'].append('node_changed')
+    if new['state'] == 'hold':
+        result.update(state='rollback_review', rollback=ref['rollback'])
         return result
+    result['eligible_nodes'] = common
     result.update(state='manual_review', rollback=ref['rollback'], suggestion=None)
     return result

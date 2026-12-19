@@ -72,6 +72,16 @@ def fixture(engine='vllm', holdout=False):
                 required_scenarios=list(SCENES), documents=docs)
 
 
+def with_numa(bundle, device_domain=0, cores=(8, 8)):
+    """Synthetic one-card inventory. Domain IDs are local to each node."""
+    data = deepcopy(bundle)
+    for doc in data['documents']:
+        node = doc['nodes'][0]
+        node['numa_domains'] = [dict(id=i, free_cores=n, free_devices=int(i == device_domain))
+                                for i, n in enumerate(cores)]
+    return data
+
+
 def smoke():
     policy = json.loads(Path(__file__).with_name('example_slo.json').read_text())
     bundle = fixture()
@@ -102,6 +112,15 @@ def smoke():
     for d in unavailable['documents']:
         d['nodes'][0]['free_devices'] = 0
     must_hold('no_capacity', unavailable)
+    must_hold('numa_fragmented', with_numa(bundle, device_domain=1, cores=(12, 4)))
+    strict = dict(policy, require_numa=True)
+    local = with_numa(bundle)
+    frozen = run(local, strict)
+    check(frozen['review']['state'] == 'manual_review', 'valid NUMA placement blocked')
+    moved = plan(local, frozen, strict, with_numa(fixture(holdout=True), device_domain=1))
+    check(moved['state'] == 'hold' and moved['reasons'] == ['no_common_numa']
+          and moved['suggestion']['topic'] == 'capacity', 'NUMA drift accepted')
+    checks.update(numa_colocated=frozen['review']['state'], holdout_numa_changed=moved['state'])
     missing = deepcopy(bundle)
     missing['documents'].pop(2)
     must_hold('missing_mixed', missing)
@@ -177,6 +196,6 @@ def smoke():
     checks.update(holdout_reuse=replay['state'], independent_window=success['state'],
                   shadow_regression=alarm['state'])
     return dict(schema='ops-smoke-v1', source='synthetic', checks=checks,
-                rehearsal_sha256=fingerprint([replay, success, alarm, shifted, drift]),
+                rehearsal_sha256=fingerprint([replay, success, alarm, shifted, drift, frozen, moved]),
                 receipt_sha256=fingerprint(receipt), completion_sha256=fingerprint(completion),
                 auto_promote=False)

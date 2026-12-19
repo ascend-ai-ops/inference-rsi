@@ -1,6 +1,7 @@
 """Engine-neutral input for paired waves collected under a single fixed setup."""
 from loop import check
 from .service import compare
+from .placement import fit as fit  # Public API for single-document callers.
 from . import cache
 
 
@@ -82,20 +83,3 @@ def evaluate(doc, policy):
         if result['state'] in ('inspect', 'retest'):
             result['state'] = 'insufficient'
     return dict(service=service, policy=policy, **result)
-
-
-def fit(service, nodes):
-    """Bound replica count by reserved cores and identical cards in one domain."""
-    plans = []
-    seen = set()
-    for node in nodes:
-        name = node['node']
-        check(isinstance(name, str) and name and name not in seen, 'invalid or duplicate node')
-        seen.add(name)
-        for k in ('free_cores', 'free_devices'):
-            check(type(node[k]) is int and node[k] >= 0, 'invalid resource count')
-        matched = all(service[k] == node[k] for k in ('device', 'platform'))
-        replicas = min(node['free_cores']//service['cores'],
-                       node['free_devices']//service['devices']) if matched else 0
-        plans.append(dict(node=name, resource_upper_bound=replicas, platform_match=matched))
-    return plans

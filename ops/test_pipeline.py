@@ -16,6 +16,7 @@ class PipelineTests(unittest.TestCase):
         self.assertFalse(result['auto_promote'])
         self.assertEqual(result['checks'], dict(complete='manual_review', completion_parity='matched',
             mixed_short_regression='hold', output_mismatch='hold', no_capacity='hold',
+            numa_fragmented='hold', numa_colocated='manual_review', holdout_numa_changed='hold',
             missing_mixed='hold', truncated_stream='rejected', holdout_reuse='hold',
             independent_window='manual_review', shadow_regression='rollback_review',
             replay_without_image_evidence='hold', replay_partial_hit='hold', holdout_cache_drift='hold',

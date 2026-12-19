@@ -1,5 +1,5 @@
 """Read-only release review across matched service scenarios and node inventories."""
-from . import contract
+from . import contract, placement
 from .service import validate_policy
 
 
@@ -35,7 +35,7 @@ def evaluate_suite(docs, policy, required_scenarios):
         return result
 
     result['policy_name'] = policy['name']
-    common = None
+    inventories = []
     seen = set()
     identity = None
     consistent = True
@@ -75,27 +75,27 @@ def evaluate_suite(docs, policy, required_scenarios):
                 reasons.append(f"{scene}:slo:{role}:{stats['passed']}/{stats['n']}")
 
         try:
-            plans = contract.fit(service, doc.get('nodes', []))
+            plans = placement.fit(service, doc.get('nodes', []),
+                                  require_numa=policy.get('require_numa', False))
         except INVALID:
             reasons.append(f'invalid_inventory:{scene}')
             continue
-        capacity = {p['node']: p['resource_upper_bound'] for p in plans
-                    if p['resource_upper_bound'] > 0}
-        if not capacity:
-            reasons.append(f'no_capacity:{scene}')
-        if common is None:
-            common = capacity
-        else:
-            common = {k: min(common[k], capacity[k]) for k in common.keys() & capacity.keys()}
+        inventories.append(plans)
+        if not any(p['resource_upper_bound'] for p in plans):
+            matching = [p for p in plans if p['platform_match']]
+            if matching and all(p['scope'] == 'missing_numa' for p in matching):
+                reasons.append(f'missing_numa:{scene}')
+            else:
+                reasons.append(f'no_capacity:{scene}')
 
     reasons.extend(f'missing_scenario:{s}' for s in sorted(set(required_scenarios) - scenarios.keys()))
-    if not common:
-        reasons.append('no_common_node')
+    common, blocker = placement.intersect(inventories)
+    if blocker:
+        reasons.append(blocker)
     if identity and consistent:
         result['service'] = identity
         result['rollback'] = identity['baseline']
     if not reasons:
         result['state'] = 'manual_review'
-        result['eligible_nodes'] = [dict(node=name, resource_upper_bound=common[name])
-                                    for name in sorted(common)]
+        result['eligible_nodes'] = common
     return result

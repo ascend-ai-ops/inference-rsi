@@ -31,9 +31,9 @@ _PLANS = {
         '服务版本，两版各自重复并交错对照。',
         '同版重复或两版之间的输出摘要、令牌数、结束原因任一不一致，保留原版。'),
     'capacity': (
-        '是否存在一个节点，在每个场景都能满足单副本的核卡需求？',
-        '候选节点，固定平台、卡型和单副本资源需求。',
-        '清单无效或可用节点交集为空时停止。核卡余量只能给出副本数上界。'),
+        '是否有同一节点在所有场景和复测窗口中都满足单副本的核卡与 NUMA 要求？',
+        '候选放置位置，固定平台、卡型和单副本资源需求。',
+        '清单无效、缺少必需的拓扑或无共同放置位置时停止。核卡余量只能给出副本数上界。'),
     'slo': (
         '同机同负载复测时，候选能否让各角色的每个请求都达标？',
         '服务版本，沿用已冻结的各角色时延上限。',
@@ -89,7 +89,7 @@ def _topic(review):
         return 'input'
     if 'output_mismatch' in codes:
         return 'output'
-    if codes & {'invalid_inventory', 'no_capacity', 'no_common_node'}:
+    if codes & {'invalid_inventory', 'no_capacity', 'no_common_node', 'missing_numa', 'no_common_numa'}:
         return 'capacity'
     if 'slo' in codes:
         return 'slo'

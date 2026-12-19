@@ -149,7 +149,14 @@ def convert(doc):
     if 'nodes' in doc:
         check(isinstance(doc['nodes'], list), 'invalid node list')
         fields = ('node', 'platform', 'device', 'free_cores', 'free_devices')
-        result['nodes'] = [_fields(node, fields) for node in doc['nodes']]
+        result['nodes'] = []
+        for node in doc['nodes']:
+            clean = _fields(node, fields)
+            if 'numa_domains' in node:
+                domains = node['numa_domains']
+                check(isinstance(domains, list), 'invalid NUMA domains')
+                clean['numa_domains'] = [_fields(d, ('id', 'free_cores', 'free_devices')) for d in domains]
+            result['nodes'].append(clean)
     check(isinstance(doc.get('pairs'), list) and doc['pairs'], 'missing pairs')
     for raw in doc['pairs']:
         pair = _fields(raw, ('round', 'order'))
