@@ -1,0 +1,14 @@
+archive/
+runs/
+.local/
+__pycache__/
+*.pyc
+*.so
+*.o
+*.raw
+*.log
+*.zip
+.env*
+.venv/
+.DS_Store
+PAUSE

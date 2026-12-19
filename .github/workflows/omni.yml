@@ -1,0 +1,44 @@
+name: Omni CPU verification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: omni-cpu
+  cancel-in-progress: false
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Python and verify standalone checkout
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --disable-pip-version-check pillow==11.3.0
+          .venv/bin/python cycle.py
+          .venv/bin/python loop.py status
+          .venv/bin/python cloud_report.py
+      - name: Save CPU measurements and analysis for seven days
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: omni-${{ runner }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            runs/STATUS.md
+            runs/*/tests.txt
+            runs/*/structural.json
+            runs/*/lookup.s
+            runs/*/version.json
+            runs/*/offline.*
+            runs/*/record.json
+            runs/*/search/*
+            runs/cloud.json

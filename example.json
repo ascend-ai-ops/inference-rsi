@@ -1,0 +1,52 @@
+{
+  "id": "demo-only",
+  "parent": "1219-mixed",
+  "hypothesis": "示例数据，不用于结论",
+  "kind": "code",
+  "change": "示例变量",
+  "next": "补 x86",
+  "evidence": "evidence.zip",
+  "workload": "demo",
+  "pairs": {
+    "kp": [
+      {
+        "order": "AB",
+        "base": {
+          "environment": "demo-env",
+          "workload": "demo",
+          "output": "demo-output",
+          "ttft": 100,
+          "tpot": 10,
+          "e2e": 200
+        },
+        "candidate": {
+          "environment": "demo-env",
+          "workload": "demo",
+          "output": "demo-output",
+          "ttft": 95,
+          "tpot": 10,
+          "e2e": 200
+        }
+      },
+      {
+        "order": "BA",
+        "base": {
+          "environment": "demo-env",
+          "workload": "demo",
+          "output": "demo-output",
+          "ttft": 100,
+          "tpot": 10,
+          "e2e": 200
+        },
+        "candidate": {
+          "environment": "demo-env",
+          "workload": "demo",
+          "output": "demo-output",
+          "ttft": 95,
+          "tpot": 10,
+          "e2e": 200
+        }
+      }
+    ]
+  }
+}
