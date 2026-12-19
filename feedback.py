@@ -111,6 +111,13 @@ def _mixed_inputs():
         return None
     return raw,stages
 
+def trace_binding(folder):
+    from omni.trace_binding_check import verify as check_trace
+    verified=check_trace(load(folder/'result.json'))
+    return event('trace-binding',0,1,'本机合成事件归属核查，未测性能或部署收益',**verified,
+                 control='相同调用的原始起止只看时间区间。四图重叠，图像处理按顺序进入、逆序退出。八类异常依次为跨线程、请求互换、漏记、重复、异常退出、复用线程的旧请求、进程错配、线程时钟倒退。',
+                 validated='独立输入闭包记录处理器实际起止、身份及双时钟。逐调用核对顺序及嵌套，检查异常后的上下文清理。临时加载现有 N 分支包装，设备与处理器为替身。')
+
 def call_bounds(folder):
     from omni.call_bounds_check import verify as check_bounds
     base=loop.ROOT.parent/'tests/omni_gil/size16'
@@ -358,6 +365,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='trace-binding':
+        return [trace_binding(folder)]
     if name=='call-bounds':
         return [call_bounds(folder)]
     if name=='thread-clock':
