@@ -106,3 +106,29 @@ python3 -m ops suite runs/ops/suite.json --verify runs/ops/review.json
 - 每组可用 `ops-waves-v1` 或 `ops-sse-v1`。流式请求的 input 为 SHA-256，events 保存单调时钟纳秒和单行 SSE data。单个 choice 依次提供非空文本、结束原因、最终 usage 和 [DONE]。输出 token 数从 usage 读取，允许同一块返回多个 token。拒绝工具调用、缺失计数、流中断和逆序时间。原始事件只在本地处理，标识符和元数据也应预先脱敏。
 - 一组复核要求同引擎、模型、环境、基线、候选和资源规格。场景无缺失和重复，候选逐请求达标、输出一致、无回退告警且有公共可用节点时，才进入人工复核 `manual_review`。资源按各节点跨场景最小上界列出。其余判为 `hold` 或输入无效。进程成功表示完成计算，调用方仍须检查 state。回退字段只记录一致的原版标识。
 - `ops-review-v1` 绑定输入和策略摘要，验证时重新运行完整判定。复算检查数据漂移，不能证明提交者身份。合成结果只检验协议和策略，不能计入实机收益。
+
+### RSI 复核建议与回退演练
+
+沿用上一节已冻结的首轮输入和判定。
+
+```sh
+python3 -m ops plan runs/ops/suite.json --review runs/ops/review.json
+python3 -m ops demo --holdout > runs/ops/held.json
+python3 -m ops plan runs/ops/suite.json --review runs/ops/review.json --holdout runs/ops/held.json
+```
+
+每次先复算已保存的结果。若首轮未通过，按证据、版本、输入、输出、容量和服务指标等问题给出一项待核查问题、一个变量和停止条件。通过的首轮进入 `await_holdout`。再次评估需要同一来源类型、服务、必检场景、角色顺序和轮数，并要求独立样本。两个窗口中所有请求的输入摘要集合不可相交。实现按 SHA-256 摘要核查，样本的真实性、采集顺序和训练集隔离仍由采集方保证。
+
+若独立窗口出现输出分歧或服务退化，`rollback_review` 给出首轮基线供人工复核。样本复用、配置变化或资源不足会阻断演练。两窗口都达标时，只在共同可用的节点上给出保守容量上界，进入 `manual_review`。没有调度器写入、在线切流或实际回滚。建议须经原有 RSI 登记和审核后才能成为实验。
+
+### 私有仓库验证
+
+维护者可在已同步的 `codex/service-ops-ci` 分支执行下列命令。派发前检查个人私有仓库、用量、暂停标记、远端提交与已有任务。其他克隆可直接运行上面的离线步骤。
+
+```sh
+python3 cloud.py --branch codex/service-ops-ci --dispatch
+python3 cloud.py --branch codex/service-ops-ci --status
+python3 cloud.py --branch codex/service-ops-ci --verify
+```
+
+最后一步要求该提交的两项工作流任务均成功。下载的归档只在内存读取，检查运行、提交、架构、测试摘要和合成回放与本机是否一致。CI 不上传本机历史资料，独立克隆将跳过对应测试，x86 还会跳过 ARM 专用指令测试。在 Actions 中查看各自的跳过数。此流程没有实机推理性能结论。

@@ -5,6 +5,7 @@ from copy import deepcopy
 
 from loop import check
 from .pipeline import fingerprint, run, verify
+from .rollout import plan
 
 SCENES = {'new': ('image', 'image'), 'replay': ('image', 'image'),
           'mixed': ('long', 'image', 'short'), 'text': ('text', 'text')}
@@ -23,17 +24,17 @@ def stream(identity, role, arrival, delay, answer='ok', completion=False):
                         usage=dict(completion_tokens=2))]
     else:
         events = [
-                    event(start+1, choices=[dict(index=0, delta={'role':'assistant'}, finish_reason=None)]),
-                    event(first, choices=[dict(index=0, delta={'content':answer}, finish_reason=None)]),
-                    event(first+8_000_000, choices=[dict(index=0, delta={}, finish_reason='stop')]),
-                    event(first+9_000_000, choices=[], usage=dict(prompt_tokens=16, completion_tokens=2, total_tokens=18)),
-                 ]
+            event(start+1, choices=[dict(index=0, delta={'role':'assistant'}, finish_reason=None)]),
+            event(first, choices=[dict(index=0, delta={'content':answer}, finish_reason=None)]),
+            event(first+8_000_000, choices=[dict(index=0, delta={}, finish_reason='stop')]),
+            event(first+9_000_000, choices=[], usage=dict(prompt_tokens=16, completion_tokens=2, total_tokens=18)),
+        ]
     events.append([first+10_000_000, 'data: [DONE]'])
     return dict(id=identity, role=role, input=fingerprint([role, identity[1:]]),
                 start_ns=start, events=events)
 
 
-def fixture(engine='vllm'):
+def fixture(engine='vllm', holdout=False):
     docs = []
     for scene, roles in SCENES.items():
         service = dict(engine=engine, model='fixture', baseline='original', candidate='proposal',
@@ -46,7 +47,8 @@ def fixture(engine='vllm'):
             for i, label in enumerate(order):
                 start = (n*2+i)*1000
                 side = 'baseline' if label == 'A' else 'candidate'
-                pair[side] = [stream(f'{label}-{scene}-{n}-{j}', role, start+2*j,
+                window = '-held' if holdout else ''
+                pair[side] = [stream(f'{label}-{scene}-{n}-{j}{window}', role, start+2*j,
                                      100 if label == 'A' else 85, completion=engine == 'sglang')
                               for j, role in enumerate(roles)]
             pairs.append(pair)
@@ -97,6 +99,20 @@ def smoke():
         checks['truncated_stream'] = 'rejected'
     else:
         raise ValueError('truncated stream accepted')
+    held = fixture(holdout=True)
+    replay = plan(bundle, receipt, policy, bundle)
+    check(replay['state'] == 'hold' and 'reused_input' in replay['reasons'], 'sample reuse')
+    success = plan(bundle, receipt, policy, held)
+    check(success['state'] == 'manual_review', 'valid shadow window blocked')
+    short = held['documents'][2]['pairs'][0]['candidate'][2]
+    for ev in short['events'][1:]:
+        ev[0] += 170_000_000
+    alarm = plan(bundle, receipt, policy, held)
+    check(alarm['state'] == 'rollback_review' and alarm['rollback'] == 'original'
+          and alarm['suggestion']['topic'] == 'slo', 'missing rollback or wrong attribution')
+    checks.update(holdout_reuse=replay['state'], independent_window=success['state'],
+                  shadow_regression=alarm['state'])
     return dict(schema='ops-smoke-v1', source='synthetic', checks=checks,
+                rehearsal_sha256=fingerprint([replay, success, alarm]),
                 receipt_sha256=fingerprint(receipt), completion_sha256=fingerprint(completion),
                 auto_promote=False)

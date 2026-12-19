@@ -16,7 +16,8 @@ class PipelineTests(unittest.TestCase):
         self.assertFalse(result['auto_promote'])
         self.assertEqual(result['checks'], dict(complete='manual_review', completion_parity='matched',
             mixed_short_regression='hold', output_mismatch='hold', no_capacity='hold',
-            missing_mixed='hold', truncated_stream='rejected'))
+            missing_mixed='hold', truncated_stream='rejected', holdout_reuse='hold',
+            independent_window='manual_review', shadow_regression='rollback_review'))
 
     def test_receipt_is_bound_to_inputs_and_policy(self):
         receipt = pipeline.run(self.bundle, self.policy)

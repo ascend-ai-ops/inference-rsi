@@ -26,7 +26,7 @@ def main():
         print('\nCommit',doc['commit'],'\n',file=f)
         for case, outcome in doc['ops']['checks'].items():
             print(f'- {case} → {outcome}',file=f)
-        for key in ('receipt_sha256','completion_sha256'):
+        for key in ('receipt_sha256','completion_sha256','rehearsal_sha256'):
             print(f"\n{key} `{doc['ops'][key]}`",file=f)
         print('\nNo deployment or service reward.\n',file=f)
         print('## CPU lookup microbenchmark',name,'\n',file=f)

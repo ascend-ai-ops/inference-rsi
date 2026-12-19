@@ -1,12 +1,13 @@
 """Check personal GitHub Free usage before dispatch. Does not change billing settings."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import urllib.request
-import urllib.error
+from cloud_evidence import MAX_ARCHIVE
 
 def git(*cmd):
     return subprocess.check_output(['git',*cmd],text=True).strip()
@@ -28,17 +29,54 @@ def budget(items):
         raise ValueError('Automated dispatch suspended by local usage guard')
     return used
 
+
+def evidence(root, run, head, api, download):
+    from cloud_evidence import validate
+    from ops.scenarios import smoke
+    expected = smoke()
+    if (run['head_sha'] != head or run['status'] != 'completed' or
+            run['conclusion'] != 'success' or run['event'] != 'workflow_dispatch'):
+        raise ValueError('Expected a successful manual run for HEAD')
+    path = root+'/actions/runs/'+str(run['id'])
+    jobs = api(path+'/jobs')['jobs']
+    names = {'omni-ubuntu-24.04', 'omni-ubuntu-24.04-arm'}
+    if (len(jobs) != len(names) or {j['name'] for j in jobs} !=
+            {'verify ('+n[5:]+')' for n in names} or
+            any(j['conclusion'] != 'success' or j['head_sha'] != head for j in jobs)):
+        raise ValueError('Incomplete runner matrix')
+    items = api(path+'/artifacts')['artifacts']
+    if len(items) != len(names) or {a['name'] for a in items} != names:
+        raise ValueError('Incomplete artifacts')
+    archives = {}
+    for item in items:
+        if item['expired'] or not 0 < item['size_in_bytes'] <= MAX_ARCHIVE:
+            raise ValueError('Artifact unavailable or too large')
+        data = download(root+'/actions/artifacts/'+str(int(item['id']))+'/zip')
+        digest = item.get('digest')
+        if digest and digest != 'sha256:'+hashlib.sha256(data).hexdigest():
+            raise ValueError('Artifact digest mismatch')
+        archives[item['name']] = data
+    verified = validate(archives, head, expected)
+    return dict(schema='ops-ci-v1', run=run['html_url'], commit=head, branch=run['head_branch'],
+                jobs={j['name']: j['html_url'] for j in jobs}, reports=verified,
+                archive_sha256={k:hashlib.sha256(v).hexdigest() for k,v in archives.items()},
+                auto_promote=False)
+
+
 def main():
     parser=argparse.ArgumentParser()
     action=parser.add_mutually_exclusive_group()
     action.add_argument('--dispatch',action='store_true')
     action.add_argument('--status',action='store_true',help='read the workflow and jobs for this exact commit')
+    action.add_argument('--verify',action='store_true',help='verify both CI archives against this checkout')
     parser.add_argument('--branch',choices=('main','codex/service-ops-ci'),default='main')
     args=parser.parse_args()
     primary=Path(git('rev-parse','--git-common-dir')).resolve().parent
-    if not args.status and (Path('PAUSE').exists() or (primary/'PAUSE').exists()):
+    if not (args.status or args.verify) and (Path('PAUSE').exists() or (primary/'PAUSE').exists()):
         print('PAUSED')
         return
+    if args.verify and (git('branch','--show-current')!=args.branch or git('status','--porcelain')):
+        raise ValueError('Verify from a clean checkout of the selected branch')
     match=re.fullmatch(r'https://github.com/([\w-]+)/inference-rsi(?:\.git)?',git('remote','get-url','origin'))
     if not match:
         raise ValueError('Expected personal HTTPS origin named inference-rsi')
@@ -50,19 +88,32 @@ def main():
     def api(path,params=None):
         req=urllib.request.Request('https://api.github.com/'+path,
             data=None if params is None else json.dumps(params).encode(),
-            headers={'Authorization':'Bearer '+auth,'Accept':'application/vnd.github+json'})
+            headers={'Accept':'application/vnd.github+json'})
+        req.add_unredirected_header('Authorization','Bearer '+auth)
         with urllib.request.urlopen(req,timeout=25) as r:
             return json.load(r) if r.status!=204 else {}
+    def download(path):
+        req=urllib.request.Request('https://api.github.com/'+path)
+        # GitHub redirects archive requests to signed storage URLs.
+        req.add_unredirected_header('Authorization','Bearer '+auth)
+        with urllib.request.urlopen(req,timeout=40) as response:
+            payload=response.read(MAX_ARCHIVE+1)
+        if len(payload)>MAX_ARCHIVE:
+            raise ValueError('Artifact exceeds download limit')
+        return payload
     user=api('user')
     if user['login']!=owner or user['plan']['name']!='free' or not api(root)['private']:
         raise ValueError('Expected a private personal GitHub Free repository')
     head=git('rev-parse','HEAD')
     workflow=root+'/actions/workflows/omni.yml'
-    if args.status:
+    if args.status or args.verify:
         runs=api(workflow+'/runs?head_sha='+head+'&per_page=30')['workflow_runs']
         for run in runs:
             if run['head_branch']!=args.branch or run['head_sha']!=head:
                 continue
+            if args.verify:
+                print(json.dumps(evidence(root,run,head,api,download),ensure_ascii=False,indent=2))
+                return
             print(run['html_url'],run['status'],run.get('conclusion'),head)
             for job in api(root+'/actions/runs/'+str(run['id'])+'/jobs')['jobs']:
                 print(job['name'],job['status'],job.get('conclusion'),job['html_url'])
@@ -70,6 +121,8 @@ def main():
                     if step.get('conclusion')=='failure':
                         print('Failed step',step['name'])
             return
+        if args.verify:
+            raise ValueError('Missing CI evidence for this commit')
         print('No run yet for',head)
         return
     billing=api('users/'+owner+'/settings/billing/usage/summary?product=actions')

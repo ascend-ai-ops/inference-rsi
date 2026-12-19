@@ -7,7 +7,7 @@ import sys
 import cycle
 import loop
 import report
-from . import contract, pipeline, scenarios, summary
+from . import contract, pipeline, rollout, scenarios, summary
 
 
 def main():
@@ -18,6 +18,12 @@ def main():
     evaluate.add_argument('--policy', type=Path, default=summary.POLICY)
     demo = commands.add_parser('demo', help='离线联调流式协议、资源与复核')
     demo.add_argument('--fixture', action='store_true', help='输出合成输入用于复算')
+    demo.add_argument('--holdout', action='store_true', help='输出独立留出合成输入')
+    plan = commands.add_parser('plan', help='复核已冻结的结果，生成 RSI 建议或回退演练')
+    plan.add_argument('file', type=Path)
+    plan.add_argument('--review', type=Path, required=True)
+    plan.add_argument('--policy', type=Path, default=summary.POLICY)
+    plan.add_argument('--holdout', type=Path)
     suite = commands.add_parser('suite', help='跨场景复核，输出或重算判定记录')
     suite.add_argument('file', type=Path)
     suite.add_argument('--policy', type=Path, default=summary.POLICY)
@@ -27,7 +33,14 @@ def main():
     commands.add_parser('unfollow', help='停止随 RSI 刷新，保留快照')
     args = parser.parse_args()
     if args.action == 'demo':
-        result = scenarios.fixture() if args.fixture else scenarios.smoke()
+        if args.holdout and args.fixture:
+            parser.error('请一次只生成一个窗口。')
+        result = (scenarios.fixture(holdout=args.holdout)
+                  if args.fixture or args.holdout else scenarios.smoke())
+    elif args.action == 'plan':
+        result = rollout.plan(pipeline.read(args.file), pipeline.read(args.review),
+                              pipeline.read(args.policy),
+                              pipeline.read(args.holdout) if args.holdout else None)
     elif args.action == 'suite':
         bundle, policy = (pipeline.read(p) for p in (args.file, args.policy))
         result = (pipeline.verify(bundle, policy, pipeline.read(args.verify))
@@ -37,7 +50,7 @@ def main():
         result = contract.evaluate(doc, pipeline.read(args.policy))
         if 'nodes' in doc:
             result['placement'] = contract.fit(result['service'], doc['nodes'])
-    if args.action in ('evaluate', 'demo', 'suite'):
+    if args.action in ('evaluate', 'demo', 'suite', 'plan'):
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
         return
     with cycle.locked() as acquired:
