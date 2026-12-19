@@ -120,6 +120,44 @@ def compare_eight(doc):
                  output_verified=True,blocks=len(blocks),os=doc['os'],threads=1,
                  affinity=doc['affinity'],median_a_ns=control_ns,median_b_ns=trial_ns)
 
+def fifo_order(doc):
+    """Check every wait using absolute completion times, then a histogram quantile."""
+    from collections import Counter
+    loop.check(doc['initial_wait_ns']==0 and doc['include_anchor'] is False
+               and doc['service_ns']==8_000_000 and doc['periods']==1000
+               and doc['quantile']=='nearest-rank','wrong FIFO controls')
+    names=('alternating','clustered')
+    loop.check(set(doc['groups'])==set(names),'missing FIFO group')
+    summaries={}
+    for name in names:
+        g=doc['groups'][name]
+        pattern=g['pattern_ns']
+        loop.check(len(pattern)==16 and len(g['wait_ns'])==16000,'wrong FIFO sample count')
+        arrival,free=0,8_000_000
+        hist=Counter()
+        for i,wait in enumerate(g['wait_ns']):
+            gap=pattern[i%16]
+            short=(i%2==0 if name=='alternating' else i%16<8)
+            loop.check(type(gap) is int and gap==(4_000_000 if short else 16_000_000),'wrong gap order')
+            arrival+=gap
+            start=max(free,arrival)
+            loop.check(type(wait) is int and wait==start-arrival,'FIFO wait mismatch')
+            hist[wait]+=1
+            free=start+8_000_000
+        loop.check(arrival==160_000_000_000,'wrong time span')
+        count=0
+        for t in sorted(hist):
+            count+=hist[t]
+            if count>=15200:
+                break
+        loop.check(type(g['p95_ns']) is int and t==g['p95_ns'],'incorrect FIFO P95')
+        summaries[name]=dict(p95_ns=t,span_ns=arrival,histogram_ns={str(k):hist[k] for k in sorted(hist)})
+    delta=summaries['clustered']['p95_ns']-summaries['alternating']['p95_ns']
+    return event('fifo-order',0,1,'仅验证合成单队列的到达顺序效应，不计性能收益',
+                 groups=summaries,delta_ns=delta,hypothesis_supported=delta>0,
+                 count_per_group=16000,rank=15200,service_ns=8000000,
+                 anchor='零时刻空队列接收首请求，首请求不计分，跨周期不重置')
+
 def measure(folder,r):
     name=r.get('name','')
     if r.get('kind')=='github-cpu':
@@ -132,6 +170,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='fifo-order':
+        return [fifo_order(load(folder/'fifo.json'))]
     if name=='8-vs-4':
         return [compare_eight(load(folder/'pairs.json'))]
     if name=='4-vs-2':
