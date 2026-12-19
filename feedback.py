@@ -99,6 +99,28 @@ def measure(folder,r):
     if name=='pair-table':
         return [micro(name,load(folder/'holdout.json')['raw'],'packed')]
     doc=load(folder/'result.json')
+    if name=='jitter':
+        from offline import thread_evidence
+        src=loop.ROOT.parent/'tests/omni_gil/size16/E'
+        if not src.is_dir():
+            return [event(name,0,0,'无原始日志')]
+        history=thread_evidence((src/'mixed.raw').read_text(),(src/'mixed.stages').read_text())
+        means={}
+        for tag in 'NAE':
+            g=doc['groups'][tag]
+            ds=[round(history[tag]['rounds'][i]['first_end_ms']*1e6) for i in range(8)]
+            loop.check(len(g['pairs'])==history[tag]['n']==8,'round mismatch')
+            for d,r in zip(ds,g['pairs']):
+                loop.check(r['signed_ns']==d and r['control']==[max(d,0)]*2 and
+                           r['jitter']==[max(d+60000000,0),max(d-60000000,0)],'scenario mismatch')
+            delta=sum(max(0,60000000-abs(d)) for d in ds)
+            total=2*sum(max(d,0) for d in ds)
+            loop.check(g['delta_ns']==delta and g['crossings']==sum(abs(d)<60000000 for d in ds),'clipping mismatch')
+            for field,value,offset in [('control',total,0),('jitter',total+delta,60000000)]:
+                loop.check(g[field]==dict(sum_ns=value,mean_ms=value/16e6,max_ms=max(0,max(ds)+offset)/1e6),'summary mismatch')
+            means[tag]=dict(delta_sum_ns=delta,crossings=g['crossings'],fixed_ms=total/16e6,jitter_ms=(total+delta)/16e6)
+        loop.check(doc['supported']==(means['A']['delta_sum_ns']>0 and means['E']['delta_sum_ns']==0),'wrong conclusion')
+        return [event(name,0,1,'整数纳秒逐轮复算通过，仅限冻结时序',groups=means)]
     if name=='pair-locality':
         ratios=[]
         for row in doc['rows']:
