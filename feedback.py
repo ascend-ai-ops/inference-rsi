@@ -95,6 +95,24 @@ def compare_three(doc):
     result['tail_checks']=len(tails)
     return _block_stats(doc,result)
 
+def wave_images(folder):
+    from omni.wave_images_check import verify as check_images
+    src=loop.ROOT.parent/'tests/omni_gil/size16/E'
+    manifest=loop.DB/'1216-omni/source.json'
+    files=[src/'mixed.raw',src/'mixed.stages']
+    unknown=event('wave-images',0,0,'历史时序核验不足，不计算贡献',verdict='undetermined')
+    if not all(p.is_file() for p in [*files,manifest]):
+        return unknown
+    hashes=load(manifest)
+    if any(loop.digest(p)!=hashes.get('E/'+p.name) for p in files):
+        return unknown
+    checked=check_images(*(p.read_text() for p in files),load(folder/'result.json'))
+    if checked is None:
+        return unknown
+    return event('wave-images',0,1,'仅核对四图及剔除最先结束者后的历史时长，未验证性能收益',
+                 **checked,validated='两档摘要、任务唯一、线程一致、派发时四图并发、并列剔除上下界均复核',
+                 basis='每轮四图和剩余三图的时长总和以 ns 计。各组按轮等权，八轮合计分别除以 32 和 24 得到每图均值。非正轮次以原版组均值为参照。主机墙钟区间可能包含等待，不能当作 CPU 用时或请求时延。')
+
 def first_image(folder):
     from omni.first_image_check import verify as check_phase
     src=loop.ROOT.parent/'tests/omni_gil/size16/E'
@@ -280,6 +298,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='wave-images':
+        return [wave_images(folder)]
     if name=='first-image':
         return [first_image(folder)]
     if name=='handoff':

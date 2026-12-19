@@ -10,8 +10,9 @@ import loop
 import report
 
 # Local reviewed code only. A changed hypothesis needs its own test and evidence.
-LINKS={'first-image':'arrival','handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
+LINKS={'wave-images':'arrival','first-image':'arrival','handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
 TRIALS=[
+    ('wave-images','E 相对原版在四图和剔除最先结束者后的三图上，组均预处理时长均增加吗？','wave_images',('wave_images_check.py','handoff.py','handoff_check.py')),
     ('first-image','E 相对 N 的首图等待增量中，预处理区间增长是否占一半以上？','first_image',('first_image_check.py','handoff.py','handoff_check.py')),
     ('handoff','短文本复用线程较晚结束的间隔在三组首图结束后等待中均超过一半吗？','handoff',('handoff_check.py',)),
     ('short-str-3-vs-4','固定 STR 写回和入口对齐，短输入三路查表均比四路稳定更快吗？','short_unroll',('short_layout.py','local_search.py')),
@@ -32,10 +33,10 @@ def pending(trials,root,db,priority=None):
     known={cycle.read(p).get('trial_key') for p in db.glob('*/record.json')}
     for name,hyp,script,deps in trials:
         files=[root/'omni'/f for f in (script+'.py',*deps)]
-        if name in ('arrival','jitter','handoff','first-image'):
+        if name in ('arrival','jitter','handoff','first-image','wave-images'):
             evidence=root.parent/'tests/omni_gil/size16/E'
             inputs=[evidence/'mixed.raw',evidence/'mixed.stages']
-            if name in ('handoff','first-image'):
+            if name in ('handoff','first-image','wave-images'):
                 inputs.append(db/'1216-omni/source.json')
             if not all(p.is_file() for p in inputs):
                 continue
@@ -101,6 +102,12 @@ def proceed(args):
             loop.check(isinstance(data[k],str) and data[k].strip(),'missing result field')
         result.update(decision=data['decision'],next=data['next'],limits=data.get('limits','无卡研究'))
         result['feedback']=feedback.measure(folder,result)
+        if job['name']=='wave-images':
+            row=result['feedback'][0]
+            verdict={'supported':'四图及其余三图平均预处理时长均增加','refuted':'两项均增加的假设被否证',
+                     'undetermined':'证据不足'}[row['verdict']]
+            result['decision']=(f"NPU 查表与重排相对原版，{verdict}。奖励 {row['reward']}，惩罚 {row['punish']}。"
+                                f"[逐轮对照](../archive/{folder.name}/wave_images.md)")
         if job['name']=='first-image':
             row=result['feedback'][0]
             verdict={'supported':'图片处理区间增长占首图等待增量一半以上','refuted':'图片处理区间增长项未超过一半',
