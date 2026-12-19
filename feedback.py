@@ -111,6 +111,17 @@ def _mixed_inputs():
         return None
     return raw,stages
 
+def parallel_parts(folder):
+    from omni.parallel_parts import SOURCE, read_trace
+    from omni.parallel_parts_check import verify as check_parts
+    verify(loop.DB/SOURCE)
+    checked=check_parts(read_trace(loop.DB),load(folder/'parts.json'))
+    reason={'refuted':'至少一类目标负载不支持最慢线程与典型线程差距扩大贡献过半',
+            'undetermined':'线程差距的贡献未通过稳健性检查',
+            'supported':'两类负载的时延增量均以线程差距扩大为主'}[checked['verdict']]
+    return event('arm64/parallel-parts',0,1,reason,**checked,source=SOURCE,
+                 basis='冻结计时。数组依次为整批W、四线程时长中位数M、最长减中位数L、整批减最长R。2300批均核对 W=M+L+R 和 R 的上下界。每对先取每侧重复均值再求B减A。汇总是差值之和，单位ns。目标7tiles和wide均须 W增量>0 且 2L增量−W增量>0。按1微秒共同量化区间，n对两项误差界分别为2000n和10000n纳秒。零读数不表示无开销。不加性能分。')
+
 def parallel_lut(folder):
     from omni.parallel_lut_check import verify as check_lut
     doc=load(folder/'pairs.json')
@@ -386,6 +397,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='parallel-parts':
+        return [parallel_parts(folder)]
     if name=='parallel-lut':
         return [parallel_lut(folder)]
     if name=='entry-binding':

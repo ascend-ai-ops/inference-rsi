@@ -10,8 +10,9 @@ import loop
 import report
 
 # Local reviewed code only. A changed hypothesis needs its own test and evidence.
-LINKS={'parallel-lut':'arm64/3-vs-4','entry-binding':'arrival','trace-binding':'arrival','call-bounds':'arrival','thread-clock':'arrival','image-call':'arrival','wave-images':'arrival','first-image':'arrival','handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
+LINKS={'parallel-parts':'arm64/3-vs-4','parallel-lut':'arm64/3-vs-4','entry-binding':'arrival','trace-binding':'arrival','call-bounds':'arrival','thread-clock':'arrival','image-call':'arrival','wave-images':'arrival','first-image':'arrival','handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
 TRIALS=[
+    ('parallel-parts','七图块与宽图时延增量是否均有一半以上来自最慢线程与典型线程差距扩大？','parallel_parts',('parallel_parts_check.py','parallel_lut_check.py')),
     ('parallel-lut','普通 ARM64 四线程下，三路查表相对四路能稳定缩短五类负载的四图整批时延吗？','parallel_lut',('parallel_lut_check.py','parallel_gate.c','local_search.py')),
     ('entry-binding','独立入口记录能识别四标记同步置换的整组错配吗？','entry_binding',('entry_binding_check.py','trace_binding.py','runtime/live_switch.py')),
     ('trace-binding','合成四图并发时，诊断插桩能否正确关联调用并拒绝八类错误证据？','trace_binding',('trace_binding_check.py','runtime/live_switch.py')),
@@ -39,7 +40,13 @@ def pending(trials,root,db,priority=None):
     known={cycle.read(p).get('trial_key') for p in db.glob('*/record.json')}
     for name,hyp,script,deps in trials:
         files=[root/'omni'/f for f in (script+'.py',*deps)]
-        if name in ('arrival','jitter','handoff','first-image','wave-images','image-call','thread-clock','call-bounds'):
+        if name=='parallel-parts':
+            from omni.parallel_parts import SOURCE
+            source=db/SOURCE/'pairs.json'
+            if not source.is_file():
+                continue
+            signature=cycle.key([name,*(loop.digest(p) for p in files),loop.digest(source)])
+        elif name in ('arrival','jitter','handoff','first-image','wave-images','image-call','thread-clock','call-bounds'):
             evidence=root.parent/'tests/omni_gil/size16/E'
             inputs=[evidence/'mixed.raw',evidence/'mixed.stages']
             if name in ('handoff','first-image','wave-images','image-call','thread-clock','call-bounds'):
@@ -113,6 +120,10 @@ def proceed(args):
             loop.check(isinstance(data[k],str) and data[k].strip(),'missing result field')
         result.update(decision=data['decision'],next=data['next'],limits=data.get('limits','无卡研究'))
         result['feedback']=feedback.measure(folder,result)
+        if job['name']=='parallel-parts':
+            row=result['feedback'][0]
+            result['decision']=(f"{row['reason']}。奖励 {row['reward']}，惩罚 {row['punish']}，证据分 {row['evidence']}。"
+                                f"[四线程时延构成](../archive/{folder.name}/parallel_parts.md)")
         if job['name']=='parallel-lut':
             row=result['feedback'][0]
             result['decision']=(f"普通 ARM64，三路对四路查表。{row['reason']}。"
