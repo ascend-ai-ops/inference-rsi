@@ -111,6 +111,55 @@ def _mixed_inputs():
         return None
     return raw,stages
 
+def running_cancel(folder):
+    from omni import capacity, text_route, segmented_text, queued_cancel as base
+    from omni.running_cancel_check import verify as check
+    unknown=event('running-cancel',0,0,'固定指纹、调度对照或工作线程证据不足',verdict='undetermined')
+    doc=load(folder/'result.json')
+    if 'blocker' in doc:
+        return unknown
+    try:
+        _,source=capacity.sources(loop.ROOT)
+        ns,_=text_route.reference(loop.ROOT)
+        pins=dict(version=source['version'],scheduler=source['fingerprint'],entry=text_route.PIN,
+                  classifier='40a54fe69aa147f6e480cf16201d15cfc9fe21f48f0b2602dc0fc1f4d292ef1a',
+                  harness='60ab7a30d4ee78f4eeff7a9b4c53a4cfcf99f17c1508e2f5792edc1e836858d5')
+        if (any(doc[k]!=v for k,v in pins.items())
+                or loop.digest(Path(segmented_text.__file__))!=pins['classifier']
+                or loop.digest(Path(base.__file__))!=pins['harness']):
+            return unknown
+        # Match the independently archived queued experiment's two fixture digests.
+        hashes={'image':'a6f2afb3856223c1a16b9b8c9f653104b5d75aa58913814337bbcc3fff03808f',
+                'text':'c091518020a91ec3a89a009e78490a026cc46828a148f768dfc3a8b0cddc949a'}
+        paths={k:'text' if k in 'wy' else 'image' for k in 'qrsuvwxy'}
+        expected={k:hashes[lane] for k,lane in paths.items()}
+        if doc['inputs']!={'control':expected,'candidate':expected}:
+            return unknown
+        fixtures=list(base.inputs(ns))
+        if ({p.request_id:base.fingerprint(p) for p in fixtures}!=expected
+                or {p.request_id:base.route(p) for p in fixtures}!=paths):
+            return unknown
+        trace=doc['trace']
+        checked=check(trace)
+        if checked['verdict']=='undetermined':
+            return unknown
+        review={}
+        for key in ('control','candidate'):
+            arm=trace[key]
+            summary={k:arm[k] for k in ('limits','workers','before','after','final','joined')}
+            if 'freed' in arm:
+                summary['freed']=arm['freed']
+            summary['order']=[' '.join(e) for e in arm['events']]
+            review[key]=summary
+    except (OSError,TypeError,ValueError,AttributeError,KeyError,IndexError):
+        return unknown
+    return event('running-cancel',0,1,**checked,pins=pins,review=review,classifications=paths,
+                 basis='固定两组输入摘要及真实分类器。qrsu 四图，v 第五图，w 短文本，xy 后继图文。'
+                       'before、freed、after 均持调度锁，freed 在 abort 内通知释放名额时取样，after 在提交短文本前。'
+                       'active 为仍在计算函数内的线程别名，running 仅含挂起表中执行中的 Future。'
+                       'dispatch 是提交入口，after 可核对已登记的 Future，retire 是原完成回调返回，drain 为线程退出后实取结果。'
+                       '只计普通 CPU 合成诊断证据。')
+
 def queued_cancel(folder):
     from omni import capacity, text_route, segmented_text
     from omni.queued_cancel import inputs, fingerprint
@@ -539,6 +588,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='running-cancel':
+        return [running_cancel(folder)]
     if name=='queued-cancel':
         return [queued_cancel(folder)]
     if name=='segmented-text':
