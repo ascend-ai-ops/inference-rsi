@@ -70,3 +70,12 @@ python3 -m unittest
 私有 GitHub Free 个人仓库可在本机运行 `python3 cloud.py` 预检，再用 `python3 cloud.py --dispatch` 触发。命令仅对本人持有的 HTTPS inference-rsi 仓生效，使用系统 Git 凭据。要求本地干净且提交与远端 main 一致。保守累计本月 Linux Actions 计算用量，含公开仓库。达到 9 美元、存在净费用、返回未知计量、账单不可读或暂存用量偏高时停止触发。GitHub 账单可能延后，客户端检查无法代替账户级预算。直接在 GitHub 页面手动触发会绕过本地检查。
 
 工作流在两种标准 Linux 运行器各限 5 分钟。先做循环展开搜索，再固定 4 路展开验证新输入和两个留出尺寸。架构分派实验只在 ARM64 选择该实现，x86 保持同一个基线函数。记录实际 CPU 型号和编译结果。完整的时延样本在 Actions 产物内。对照为同机热缓冲区 CPU 查表，不能与原版逐像素算术或服务时延混用。
+
+## 在当前 Codex 会话里迭代
+
+会话定时触发与单次运行器分离。手动执行同一入口可用 `python3 iterate.py --wait 720`。当前工作站已将其绑定到同一会话，克隆仓库只获得代码。每次先检查 PAUSE 和互斥锁，恢复远端任务，再检查可用的专属设备。无设备时在例行检查后从 TRIALS 选一个未运行的实验。程序按实验名、源码及所列依赖的摘要去重，实验归档保留依赖源码和结果。若输入文件改变，须把新的输入摘要纳入实验标识。已有任务进行中时不并发发起测试。
+
+- TRIAL_RECORDED 表示完成一个研究问题，阅读 runs/STATUS.md 中对应的 decision、limits 和 next。
+- NEEDS_HYPOTHESIS 时由 Codex 阅读已有结论和反例，编写下一个最小脚本与单测，将独立假设追加到 TRIALS，再执行入口。脚本接收 --out，写 result.json，其中包含 decision、next 和 limits。每轮只推进一项。脚本自身不会调用模型，不从外部下载可执行代码。
+- DEVICE_PENDING 表示需继续取回原任务。DEVICE_REVIEW 表示已有实机结果。PAUSED_OR_BUSY 时停止当前轮次。
+- 本机 CPU、云端 CPU、合成数据、历史反事实分析与实机服务分别判定。停用自动触发可在 Codex 的计划任务中暂停，临时阻止本机发起新任务可创建 PAUSE 文件。

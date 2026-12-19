@@ -24,7 +24,7 @@ def refresh():
             except ValueError:
                 pass
         refs=[]
-        for name,title in [('record.json','记录'),('offline.md','查重与归因'),('result.json','微测'),('review.md','复核'),('score.json','混跑'),('tests.txt','测试'),('lookup.s','汇编')]:
+        for name,title in [('record.json','记录'),('offline.md','查重与归因'),('result.json','明细'),('arrival.md','时序重放'),('review.md','复核'),('score.json','混跑'),('tests.txt','测试'),('lookup.s','汇编')]:
             if (path.parent/name).exists():
                 refs.append(f'[{title}](../archive/{path.parent.name}/{name})')
         rows.append('| '+' | '.join([label,show(t.get('kind','历史')),show(row),' · '.join(refs)])+' |')

@@ -173,7 +173,8 @@ def step(args):
     (folder/'offline.md').write_text(offline.render(analysis))
     state.update(local_key=local_key,last_check=time.time())
     search=key([src['norm.c'],loop.digest(ROOT/'omni/local_search.py')])
-    if state.get('search_key')!=search:
+    fresh_search=state.get('search_key')!=search
+    if fresh_search:
         call(['omni/local_search.py','--out',str(folder/'search')],folder/'search.txt')
         state.update(search_key=search,search_id=folder.name)
     result=read(RUN/state['search_id']/'search/result.json')
@@ -187,7 +188,7 @@ def step(args):
         print('无新增证据，不重复计入实验。',folder.name)
         return
     state.update(digest=analysis['id'],last_software=software)
-    record=dict(kind='offline',parent=prior,decision=result['decision'],next=analysis['next'],
+    record=dict(kind='offline',parent=prior,decision=result['decision'] if fresh_search else '复核源码与历史证据，沿用既有微测。',next=analysis['next'],
                 network=analysis['network'],source_id=analysis['id'],search_id=state['search_id'],
                 limits='仅本机 CPU 微测，昇腾端到端未验证。',auto_promote=False)
     remember(folder,record,[*folder.glob('*'),*(folder/'search').glob('*'),ROOT/'cycle.py',ROOT/'offline.py'])
