@@ -159,6 +159,27 @@ python3 -m ops rehearse --initial runs/ops/chat.json runs/ops/completion.json --
 3. 每个位置再对两个引擎、两个窗口、原版和候选共八个相对到达时刻求极差。合成例中左侧首轮比参考时刻早 60 ns，右侧留出晚 60 ns，其余两组都准时。逐对检查均在 100 ns 容差内，联合跨度达到 120 ns，应暂停归因。
 4. `ops-rehearsal-v1` 记录输入和判定摘要、各侧状态、差异原因与一项复核建议。只有首轮与留出均对齐、两次独立演练和全局到达检查均通过时，才进入 `manual_review`。其余情况为 `hold` 或输入核验失败。单侧 `rollback_review` 只保留在该引擎下，联合结果不指定回退版本、部署节点或流量操作。两个引擎的资源上界分别复算，不代表能同时部署。
 
+### RSI 多窗口复算与样本去重
+
+沿用双引擎联合复测的首轮、`parity.json` 和第一对留出文件。第二对使用窗口编号 2 生成新输入。省略编号等同于窗口 1。合成编号只用于构造测试数据。
+
+```sh
+python3 -m ops demo --holdout --engine vllm --window 2 > runs/ops/chat-held-2.json
+python3 -m ops demo --holdout --engine sglang --window 2 > runs/ops/completion-held-2.json
+python3 -m ops series --initial runs/ops/chat.json runs/ops/completion.json \
+  --parity runs/ops/parity.json \
+  --holdout runs/ops/chat-held.json runs/ops/completion-held.json \
+  --holdout runs/ops/chat-held-2.json runs/ops/completion-held-2.json > runs/ops/series.json
+```
+
+重复以上命令并将最后的输出重定向替换为 `--verify runs/ops/series.json` 可核验保存的结果。首轮策略可设置整数 `min_holdout_windows`，默认和下限均为 2。该数量只用于多窗口复算。修改门槛需重新冻结首轮。
+
+- 每个 `--holdout` 提供一对文件。首轮只复算一次，各窗口独立执行联合复测。按提交顺序记录窗口及其原始输入摘要和演练摘要。受阻、缺测和可解析但无法复测的窗口都会保留，后续通过不能覆盖已有失败。文件不可读或 JSON 无效时直接报错。
+- 同一窗口内合并两引擎、两版本和全部场景的输入与图像摘要，各自去重。再检查是否与首轮或任何其他窗口相交。更换请求 ID、变更场景、调整摘要大小写都不能消除冲突。重复样本涉及的全部窗口都会被标记，改变提交顺序不会改变冲突数量。
+- `manual_reviews` 是单独演练通过的窗口数。`disjoint_reviews` 只计其中与所有其他窗口及首轮都没有样本冲突的窗口。若样本归属不全则留空，此时 `shared_samples` 只反映可核对的窗口。两个计数都不代表统计独立性。
+- 所有窗口通过且样本隔离后，再求各位置跨全部窗口和版本臂的到达时间极差，以及每个引擎的共同设备、NUMA、显存与节点失效后容量。任一项不满足则 `hold`，全部通过仅进入 `manual_review`。原始摘要和设备标识不会逐条写入结果，不跨引擎合并容量，不授予积分或执行回退。
+- `--verify` 会发现提交序列被删减、替换、调序或结果被修改。首次提交前遗漏了哪些窗口，仍需采集方提供完整清单。
+
 ### 私有仓库验证
 
 维护者可在已同步的 `codex/service-ops-ci` 分支执行下列命令。派发前检查个人私有仓库、用量、暂停标记、远端提交与已有任务。其他克隆可直接运行上面的离线步骤。

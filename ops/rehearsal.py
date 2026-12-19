@@ -17,12 +17,23 @@ def _arrivals(evaluations, policy):
 
 def rehearse(initial, holdout, frozen, policy):
     """Recompute from raw suites. Each pair is ordered left, right in both windows."""
-    for pair in (initial, holdout):
-        check(isinstance(pair, (list, tuple)) and len(pair) == 2, 'expected two engines per window')
+    first, original = _prepare(initial, frozen, policy)
+    return _window(first, original, holdout, policy)[0]
+
+
+def _prepare(initial, frozen, policy):
+    """Recompute the immutable reference pair once for the entire series."""
+    check(isinstance(initial, (list, tuple)) and len(initial) == 2, 'expected two engines per window')
     first = [pipeline.evaluate_documents(bundle, policy) for bundle in initial]
     original = parity._compare(*first, policy)
+    check(pipeline.fingerprint(original) == pipeline.fingerprint(frozen), 'initial parity drift')
+    return first, original
+
+
+def _window(first, original, holdout, policy):
+    """Return the redacted result and local observations for whole-series joins."""
+    check(isinstance(holdout, (list, tuple)) and len(holdout) == 2, 'expected two engines per window')
     digest = pipeline.fingerprint(original)
-    check(digest == pipeline.fingerprint(frozen), 'initial parity drift')
     reasons = []
     result = dict(schema='ops-rehearsal-v1', source=original['source'], state='hold',
                   auto_promote=False, initial_parity_sha256=digest, policy_sha256=original['policy_sha256'],
@@ -31,11 +42,11 @@ def rehearse(initial, holdout, frozen, policy):
     if original['state'] != 'matched':
         reasons.extend('initial:' + r for r in original['reasons'])
         result['suggestion'] = original['suggestion']
-        return result
+        return result, None
     if any(bundle['source'] != original['source'] for bundle in holdout):
         reasons.append('source_mismatch')
         result['suggestion'] = suggestion('engine_conditions')
-        return result
+        return result, None
 
     second = [pipeline.evaluate_documents(bundle, policy) for bundle in holdout]
     observed = parity._compare(*second, policy)
@@ -58,7 +69,7 @@ def rehearse(initial, holdout, frozen, policy):
     for plan in plans.values():
         if plan['state'] == 'hold':
             result['suggestion'] = plan['suggestion']
-            return result
+            return result, second
 
     # A matched first window plus two valid local plans establishes the same
     # scene/round/role layout even if holdout outputs differ between engines.
@@ -72,7 +83,7 @@ def rehearse(initial, holdout, frozen, policy):
         result['suggestion'] = result['suggestion'] or alarm or observed['suggestion']
     else:
         result['state'] = 'manual_review'
-    return result
+    return result, second
 
 
 def verify(initial, holdout, frozen, policy, saved):

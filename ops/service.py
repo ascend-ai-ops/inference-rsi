@@ -16,6 +16,8 @@ def validate_policy(policy):
     check(type(policy.get('require_device_ids', False)) is bool, 'invalid device ID requirement')
     memory_floor(policy)
     replica_requirements(policy)
+    minimum = policy.get('min_holdout_windows', 2)
+    check(type(minimum) is int and minimum >= 2, 'invalid minimum holdout count')
     tolerance = policy.get('arrival_tolerance_ns', 0)
     check(type(tolerance) is int and tolerance >= 0, 'invalid arrival tolerance')
     check(policy['limits_ms'], 'missing SLOs')

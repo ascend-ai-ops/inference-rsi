@@ -4,7 +4,7 @@ from pathlib import Path
 from copy import deepcopy
 
 from loop import check
-from . import parity, rehearsal
+from . import parity, rehearsal, series
 from .pipeline import fingerprint, normalize, run, verify
 from .rollout import plan
 
@@ -47,8 +47,13 @@ def simulated_image_trace(doc):
             for row in pair[side] if row['role'] == 'image']
 
 
-def fixture(engine='vllm', holdout=False, *, short_gap_ns=None):
+def fixture(engine='vllm', holdout=False, *, short_gap_ns=None, window=None):
     """Optionally split short text into two pieces without changing total latency."""
+    if window is not None:
+        check(holdout and type(window) is int and window >= 1, 'invalid synthetic window')
+    suffix = '-held' if holdout else ''
+    if window is not None and window > 1:
+        suffix += '-' + str(window)
     if short_gap_ns is not None:
         check(type(short_gap_ns) is int and 0 <= short_gap_ns <= 8_000_000, 'invalid synthetic gap')
     docs = []
@@ -63,8 +68,7 @@ def fixture(engine='vllm', holdout=False, *, short_gap_ns=None):
             for i, label in enumerate(order):
                 start = (n*2+i)*1000
                 side = 'baseline' if label == 'A' else 'candidate'
-                window = '-held' if holdout else ''
-                pair[side] = [stream(f'{label}-{scene}-{n}-{j}{window}', role, start+2*j,
+                pair[side] = [stream(f'{label}-{scene}-{n}-{j}{suffix}', role, start+2*j,
                                      100 if label == 'A' else 85, completion=engine == 'sglang')
                               for j, role in enumerate(roles)]
                 if short_gap_ns is not None and 'short' in roles:
@@ -200,6 +204,29 @@ def smoke():
           and spread['arrival']['mixed']['max_spread_ns'] == 120, 'joint tolerance bypass')
     checks.update(joint_rehearsal=joint['state'], joint_output_drift=changed_output['state'],
                   joint_arrival_spread=spread['state'])
+
+    fresh = [fixture(e, True, window=2) for e in ('vllm', 'sglang')]
+    audit = series.assess(initial_pair, [later_pair, fresh], aligned, policy)
+    check(audit['state'] == 'manual_review' and audit['disjoint_reviews'] == 2, 'fresh windows blocked')
+    reused = deepcopy(fresh)
+    for source, repeat in zip(later_pair, reused):
+        for arm in ('baseline', 'candidate'):
+            row = source['documents'][2]['pairs'][0][arm][2]
+            repeat['documents'][3]['pairs'][0][arm][0]['input'] = row['input'].upper()
+    collision = series.assess(initial_pair, [later_pair, reused], aligned, policy)
+    check(collision['state'] == 'hold' and collision['manual_reviews'] == 2
+          and collision['disjoint_reviews'] == 0 and collision['reasons'] == ['reused_inputs'],
+          'cross-scene sample reuse overlooked')
+    images = deepcopy(fresh)
+    for source, repeat in zip(later_pair, images):
+        for record in repeat['documents'][1]['image_cache']:
+            if record['input'] == repeat['documents'][1]['image_cache'][0]['input']:
+                record['image_sha256'] = source['documents'][0]['image_cache'][0]['image_sha256']
+    repeated_image = series.assess(initial_pair, [later_pair, images], aligned, policy)
+    check(repeated_image['state'] == 'hold' and repeated_image['manual_reviews'] == 2
+          and repeated_image['reasons'] == ['reused_images'], 'cross-window image reuse overlooked')
+    checks.update(series_independent=audit['state'], series_input_reuse=collision['state'],
+                  series_image_reuse=repeated_image['state'])
 
     streaming = dict(policy, stream_limits_ns=dict(short=dict(max_gap=5_000_000, done_tail=8_000_000)))
     smooth = fixture(short_gap_ns=4_000_000)
@@ -373,6 +400,7 @@ def smoke():
                                                registered, partial_pool, replaced, qualified, swapped,
                                                stable, too_small, changed, aligned, divergent,
                                                permuted, image_drift, joint, changed_output, spread,
-                                               smooth_review, stalled, tail, unknown]),
+                                               smooth_review, stalled, tail, unknown,
+                                               audit, collision, repeated_image]),
                 receipt_sha256=fingerprint(receipt), completion_sha256=fingerprint(completion),
                 auto_promote=False)

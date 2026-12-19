@@ -19,6 +19,7 @@ class PipelineTests(unittest.TestCase):
             joint_rehearsal='manual_review', joint_output_drift='hold', joint_arrival_spread='hold',
             stream_limits='manual_review', stream_pause='rollback_review', stream_tail='hold',
             stream_gap_unobserved='hold',
+            series_independent='manual_review', series_input_reuse='hold', series_image_reuse='hold',
             mixed_short_regression='hold', output_mismatch='hold', no_capacity='hold',
             numa_fragmented='hold', numa_colocated='manual_review', holdout_numa_changed='hold',
             duplicate_device='hold', partial_device_pool='manual_review', holdout_device_replacement='hold',
