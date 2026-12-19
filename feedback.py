@@ -95,22 +95,39 @@ def compare_three(doc):
     result['tail_checks']=len(tails)
     return _block_stats(doc,result)
 
-def image_call(folder):
-    from omni.image_call_check import verify as check_calls
+def _mixed_inputs():
     base=loop.ROOT.parent/'tests/omni_gil/size16'
     manifest=loop.DB/'1216-omni/source.json'
-    unknown=event('image-call',0,0,'计时来源或混跑任务覆盖不足',verdict='undetermined')
     try:
         refs=load(manifest)
         if any(loop.digest(base/'E'/k)!=refs['E/'+k] for k in ('mixed.raw','mixed.stages','mixed.py','live_switch.py')):
-            return unknown
+            return None
         if loop.digest(base/'omni_meter.py')!='eba92ec24a4e5174c1b112371a05cf25a4164b185e1cc9f1a54a982ce14983df':
-            return unknown
+            return None
         if loop.digest(base/'code.sha')!='5edc76232a2d04b6b1c71d0cd8a51de8220c9f65ba02c1c037da1adc694ec31e':
-            return unknown
+            return None
         raw,stages=((base/'E'/k).read_text() for k in ('mixed.raw','mixed.stages'))
     except (OSError,KeyError,ValueError):
+        return None
+    return raw,stages
+
+def thread_clock(folder):
+    from omni.thread_clock_check import verify as check_clocks
+    logs=_mixed_inputs()
+    checked=check_clocks(*logs,load(folder/'result.json')) if logs is not None else None
+    if checked is None:
+        return event('thread-clock',0,0,'阶段计时或来源未通过复核',verdict='undetermined')
+    return event('thread-clock',0,1,'分解预处理墙钟时长，未测设备执行或部署收益',**checked,
+                 basis='三列依次为预处理墙钟、当前工作线程 CPU 时间和两者之差。逐轮为四图合计 ns，组计与相对原版变化为八轮合计 ns，按轮等权，每图均值分别除 4 和 32。反例轮次从 1 计，相对原版组均值。',
+                 validated='核对采集源码与计时清单。三组各八轮七图块四并发，96 图按请求关联，起止同 PID 和原生 TID，两个时钟各自作差。两次读取非原子，线程 CPU 单调且各图增量为正并不超过墙钟。')
+
+def image_call(folder):
+    from omni.image_call_check import verify as check_calls
+    unknown=event('image-call',0,0,'计时来源或混跑任务覆盖不足',verdict='undetermined')
+    logs=_mixed_inputs()
+    if logs is None:
         return unknown
+    raw,stages=logs
     checked=check_calls(raw,stages,load(folder/'result.json'))
     if checked is None:
         return unknown
@@ -321,6 +338,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='thread-clock':
+        return [thread_clock(folder)]
     if name=='image-call':
         return [image_call(folder)]
     if name=='wave-images':

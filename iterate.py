@@ -10,8 +10,9 @@ import loop
 import report
 
 # Local reviewed code only. A changed hypothesis needs its own test and evidence.
-LINKS={'image-call':'arrival','wave-images':'arrival','first-image':'arrival','handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
+LINKS={'thread-clock':'arrival','image-call':'arrival','wave-images':'arrival','first-image':'arrival','handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
 TRIALS=[
+    ('thread-clock','混跑时 E 相对 N 增加的预处理时长中，墙钟差额增量超过线程 CPU 增量吗？','thread_clock',('thread_clock_check.py','image_call.py','image_call_check.py','wave_images.py','wave_images_check.py','handoff.py','handoff_check.py')),
     ('image-call','混跑时 E 相对 N 的图像调用时长增量超过预处理其余部分的增量吗？','image_call',('image_call_check.py','wave_images.py','wave_images_check.py','handoff.py','handoff_check.py')),
     ('wave-images','E 相对原版在四图和剔除最先结束者后的三图上，组均预处理时长均增加吗？','wave_images',('wave_images_check.py','handoff.py','handoff_check.py')),
     ('first-image','E 相对 N 的首图等待增量中，预处理区间增长是否占一半以上？','first_image',('first_image_check.py','handoff.py','handoff_check.py')),
@@ -34,12 +35,12 @@ def pending(trials,root,db,priority=None):
     known={cycle.read(p).get('trial_key') for p in db.glob('*/record.json')}
     for name,hyp,script,deps in trials:
         files=[root/'omni'/f for f in (script+'.py',*deps)]
-        if name in ('arrival','jitter','handoff','first-image','wave-images','image-call'):
+        if name in ('arrival','jitter','handoff','first-image','wave-images','image-call','thread-clock'):
             evidence=root.parent/'tests/omni_gil/size16/E'
             inputs=[evidence/'mixed.raw',evidence/'mixed.stages']
-            if name in ('handoff','first-image','wave-images','image-call'):
+            if name in ('handoff','first-image','wave-images','image-call','thread-clock'):
                 inputs.append(db/'1216-omni/source.json')
-            if name=='image-call':
+            if name in ('image-call','thread-clock'):
                 inputs.extend([evidence/'mixed.py',evidence/'live_switch.py',evidence.parent/'code.sha',
                                evidence.parent/'omni_meter.py'])
             if not all(p.is_file() for p in inputs):
@@ -106,6 +107,12 @@ def proceed(args):
             loop.check(isinstance(data[k],str) and data[k].strip(),'missing result field')
         result.update(decision=data['decision'],next=data['next'],limits=data.get('limits','无卡研究'))
         result['feedback']=feedback.measure(folder,result)
+        if job['name']=='thread-clock':
+            row=result['feedback'][0]
+            label={'supported':'墙钟差额增量超过线程 CPU 增量','refuted':'墙钟差额增量未超过线程 CPU 增量',
+                   'no_increase':'预处理时延未增加，前提不成立','undetermined':'证据不足'}[row['verdict']]
+            result['decision']=(f"NPU 查表与重排相对原版，{label}。奖励 {row['reward']}，惩罚 {row['punish']}，"
+                                f"证据分 {row['evidence']}。[线程计时](../archive/{folder.name}/thread_clock.md)")
         if job['name']=='image-call':
             row=result['feedback'][0]
             label={'supported':'图像调用时长增量超过其余部分','refuted':'图像调用增量占主导的假设被否证',
