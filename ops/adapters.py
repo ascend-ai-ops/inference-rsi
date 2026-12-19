@@ -40,7 +40,8 @@ def _piece(choice):
     return text, finish
 
 
-def _request(row):
+def request(row, events):
+    """Consume events as they arrive and retain only a digest and timing fields."""
     check(isinstance(row, dict) and isinstance(row.get('id'), str) and row['id'].strip(),
           'missing request id')
     check(row.get('error') is None and row.get('failed', False) is False, 'failed request')
@@ -50,11 +51,11 @@ def _request(row):
           'input must be a SHA-256 hex digest')
     previous = row.get('start_ns')
     check(type(previous) is int and previous >= 0, 'invalid start time')
-    check(isinstance(row.get('events'), list), 'missing event list')
     output = hashlib.sha256()
     stream_id = first = end = finish = tokens = None
+    prompt_count = None
     last_count = 0
-    for event in row['events']:
+    for event in events:
         check(end is None, 'event after DONE')
         check(isinstance(event, list) and len(event) == 2, 'invalid event')
         ns, line = event
@@ -94,6 +95,16 @@ def _request(row):
             count = usage.get('completion_tokens')
             check(type(count) is int and count >= last_count and tokens in (None, count),
                   'missing or inconsistent completion token count')
+            for key in ('prompt_tokens','total_tokens'):
+                if key in usage:
+                    check(type(usage[key]) is int and usage[key] >= 0, 'invalid token count')
+            if 'prompt_tokens' in usage:
+                check(prompt_count in (None, usage['prompt_tokens']), 'changing prompt size')
+                prompt_count = usage['prompt_tokens']
+            if 'total_tokens' in usage:
+                implied = usage['total_tokens'] - count
+                check(implied >= 0 and prompt_count in (None, implied), 'inconsistent token total')
+                prompt_count = implied
             last_count = count
             if finish:
                 tokens = count
@@ -127,6 +138,9 @@ def convert(doc):
         pair = _fields(raw, ('round', 'order'))
         for arm in ('baseline', 'candidate'):
             check(isinstance(raw.get(arm), list) and raw[arm], 'missing wave')
-            pair[arm] = [_request(row) for row in raw[arm]]
+            pair[arm] = []
+            for row in raw[arm]:
+                check(isinstance(row, dict) and isinstance(row.get('events'), list), 'missing event list')
+                pair[arm].append(request(row, row['events']))
         result['pairs'].append(pair)
     return result

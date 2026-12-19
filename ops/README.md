@@ -132,3 +132,19 @@ python3 cloud.py --branch codex/service-ops-ci --verify
 ```
 
 最后一步要求该提交的两项工作流任务均成功。下载的归档只在内存读取，检查运行、提交、架构、测试摘要和合成回放与本机是否一致。CI 不上传本机历史资料，独立克隆将跳过对应测试，x86 还会跳过 ARM 专用指令测试。在 Actions 中查看各自的跳过数。此流程没有实机推理性能结论。
+
+### 从 HTTP 流采集单条请求
+
+已获授权的调用方可向 `ops.capture.capture` 传入带读取超时的标准库 HTTPResponse。调用方在发请求前记录同一单调时钟的起点，输入摘要应涵盖实际输入、采样参数及多模态内容，元数据使用脱敏标识符。采集器自身不指定服务地址，也不发送请求。
+
+```python
+from ops.capture import capture
+
+with response:
+    row = capture(response, request_id=request_id, role="short",
+                  input_sha256=input_sha256, start_ns=start_ns)
+```
+
+将返回的 row 直接放入 `ops-waves-v1` 对应波次。采集器支持单 data 行、UTF-8、心跳注释和 HTTP 分块传输，按空行完成事件的时间计时。非 200、错误媒体类型、压缩流、缺少结束帧、矛盾的 usage 或超出限制均中止采集。每行最多 256 KiB，每条响应最多 8 MiB、32768 个事件。测试用本机回环服务切开一个中文字符的字节，检查重新组装后的摘要。实际时延不用于合成回归的判定。
+
+复测还会按场景、版本和请求角色比较输入重复次数的分布，防止以单个输入替代一组独立样本。重放场景可保留等量重复。摘要和重复次数无法证明设备缓存已命中或清空，实机需要独立采集缓存指标。

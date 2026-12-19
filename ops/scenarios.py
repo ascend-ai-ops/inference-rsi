@@ -4,7 +4,7 @@ from pathlib import Path
 from copy import deepcopy
 
 from loop import check
-from .pipeline import fingerprint, run, verify
+from .pipeline import fingerprint, normalize, run, verify
 from .rollout import plan
 
 SCENES = {'new': ('image', 'image'), 'replay': ('image', 'image'),
@@ -99,7 +99,29 @@ def smoke():
         checks['truncated_stream'] = 'rejected'
     else:
         raise ValueError('truncated stream accepted')
+    broken = deepcopy(bundle)
+    broken['documents'][2] = normalize(broken['documents'][2])
+    broken['documents'][2]['pairs'][0]['candidate'][2].update(failed=True, error='timeout')
+    must_hold('failed_wave', broken)
+    counts = deepcopy(bundle)
+    events = counts['documents'][3]['pairs'][0]['candidate'][0]['events']
+    events[-2][1] = events[-2][1].replace('"completion_tokens":2', '"completion_tokens":4')
+    try:
+        run(counts, policy)
+    except ValueError:
+        checks['token_total_mismatch'] = 'rejected'
+    else:
+        raise ValueError('contradictory usage accepted')
     held = fixture(holdout=True)
+    collapsed = deepcopy(held)
+    for pair in collapsed['documents'][0]['pairs']:
+        for arm in ('baseline','candidate'):
+            for row in pair[arm]:
+                row['input'] = 'f'*64
+    repeated = plan(bundle, receipt, policy, collapsed)
+    check('wave_profile_changed' in repeated['reasons'] and repeated['state'] == 'hold',
+          'holdout diversity loss')
+    checks['holdout_diversity_loss'] = repeated['state']
     replay = plan(bundle, receipt, policy, bundle)
     check(replay['state'] == 'hold' and 'reused_input' in replay['reasons'], 'sample reuse')
     success = plan(bundle, receipt, policy, held)

@@ -42,6 +42,8 @@ def summarize(waves, policy, devices):
             rid, role = row['id'], row['role']
             check(isinstance(rid, str) and rid and rid not in seen, 'duplicate or missing request id')
             seen.add(rid)
+            check(row.get('failed', False) is False and row.get('error') is None,
+                  'failed request')
             check(row['finish'] in ('stop', 'length'), 'failed or incomplete request')
             for key in ('input', 'output'):
                 check(isinstance(row[key], str) and row[key].strip(), 'missing digest')

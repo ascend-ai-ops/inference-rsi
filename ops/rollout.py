@@ -1,4 +1,5 @@
 """Offline shadow rehearsal. No service handles, credentials, rewards or writes."""
+from collections import Counter, defaultdict
 import re
 
 from loop import check
@@ -14,14 +15,17 @@ def _samples(bundle):
         doc = pipeline.normalize(raw)
         service = doc['service']
         pairs = doc['pairs']
-        profiles[service['scenario']] = (
-            len(pairs), tuple(row['role'] for row in pairs[0]['baseline']))
+        counts = defaultdict(Counter)
         for pair in pairs:
             for arm in ('baseline', 'candidate'):
                 for row in pair[arm]:
                     value = row['input']
                     check(re.fullmatch('[0-9a-fA-F]{64}', value), 'expected SHA-256 input')
                     ids.add(value.lower())
+                    counts[arm, row['role']][value.lower()] += 1
+        profiles[service['scenario']] = (
+            len(pairs), tuple(row['role'] for row in pairs[0]['baseline']),
+            {key: sorted(values.values()) for key, values in counts.items()})
     return ids, profiles
 
 

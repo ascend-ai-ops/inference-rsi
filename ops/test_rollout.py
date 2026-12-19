@@ -70,3 +70,35 @@ class RehearsalTests(unittest.TestCase):
         result = rollout.plan(self.later, failed, self.policy, self.bundle)
         self.assertEqual(result['state'], 'hold')
         self.assertIsNone(result['rollback'])
+
+    def test_valid_replay_repetitions(self):
+        for window, marker in ((self.bundle,'1'), (self.later,'2')):
+            for pair in window['documents'][1]['pairs']:
+                for arm in ('baseline','candidate'):
+                    for row in pair[arm]:
+                        row['input'] = marker*64
+        self.frozen = pipeline.run(self.bundle, self.policy)
+        self.assertEqual(self.rehearse()['state'], 'manual_review')
+
+    def test_standardized_failure_markers_without_other_hints(self):
+        for failure in (dict(error='timeout'), dict(failed=True), dict(failed=0)):
+            with self.subTest(failure=failure):
+                self.later = scenarios.fixture(holdout=True)
+                doc = self.later['documents'][2] = pipeline.normalize(self.later['documents'][2])
+                doc['pairs'][0]['candidate'][2].update(failure)
+                self.assertEqual(self.rehearse()['state'], 'hold')
+
+    def test_contradictory_usage_cannot_mask_slow_tokens(self):
+        for arm in ('baseline', 'candidate'):
+            for pair in self.later['documents'][3]['pairs']:
+                for row in pair[arm]:
+                    for event in row['events'][2:]:
+                        event[0] += 20_000_000
+        self.assertEqual(self.rehearse()['state'], 'rollback_review')
+        for arm in ('baseline', 'candidate'):
+            for pair in self.later['documents'][3]['pairs']:
+                for row in pair[arm]:
+                    usage = row['events'][-2]
+                    usage[1] = usage[1].replace('"completion_tokens":2', '"completion_tokens":4')
+        with self.assertRaisesRegex(ValueError, 'inconsistent token total'):
+            self.rehearse()
