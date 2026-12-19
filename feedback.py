@@ -111,6 +111,47 @@ def _mixed_inputs():
         return None
     return raw,stages
 
+def processor_guard(folder):
+    from omni import processor_reference as ref, text_route, queued_cancel as base, segmented_text
+    from omni.processor_guard_check import verify as check
+    unknown=event('processor-guard',0,0,'固定源码、请求归属或调用事件不足',verdict='undetermined')
+    doc=load(folder/'result.json')
+    if 'blocker' in doc:
+        return unknown
+    try:
+        _,pins=ref.sources(loop.ROOT)
+        ns,_=text_route.reference(loop.ROOT)
+        if (pins!=doc['pins'] or loop.digest(Path(base.__file__))!='60ab7a30d4ee78f4eeff7a9b4c53a4cfcf99f17c1508e2f5792edc1e836858d5'
+                or loop.digest(Path(segmented_text.__file__))!='40a54fe69aa147f6e480cf16201d15cfc9fe21f48f0b2602dc0fc1f4d292ef1a'):
+            return unknown
+        payloads=list(base.inputs(ns))[:6]
+        expected={p.request_id:base.fingerprint(p) for p in payloads}
+        if (doc['inputs']!={'control':expected,'candidate':expected}
+                or ''.join(expected)!='qrsuvw' or [base.route(p) for p in payloads]!=['image']*5+['text']):
+            return unknown
+        trace=doc['trace']
+        checked=check(trace)
+        if checked['verdict']=='undetermined':
+            return unknown
+        # Reconstruct order independently, including positional and named arguments.
+        args=[['synthetic prompt'],[['images',[['file:///synthetic/first','file:///synthetic/second']]],
+                                    ['audios',None],['return_tensors','pt']]]
+        if checked['verdict']=='supported' and trace['control']['calls']['q']!=[ref.digest(args)]:
+            return unknown
+        review={}
+        for key in ('control','candidate'):
+            arm=trace[key]
+            summary={k:arm[k] for k in ('limits','workers','ownership','checks','calls','results','final','joined')}
+            summary['order']=[' '.join(e) for e in arm['events']]
+            review[key]=summary
+    except (OSError,TypeError,ValueError,AttributeError,KeyError,IndexError):
+        return unknown
+    return event('processor-guard',0,1,**checked,pins=pins,review=review,
+                 basis='两臂同一组图4文1，q在真实提示生成返回后取消，r在处理器探针已进入后取消。su正常，v后继图，w文本。'
+                       'ownership 是锁内同一Future取消前处于挂起表且运行中、取消后移入取消集合且仍运行的四个判据。'
+                       'guard检查当前请求的Future，skip提前返回。calls保存有序实参摘要，results为线程退出后实际取回的合成输出摘要。'
+                       '仅核验调用，非生产吞吐或模型精度实验。')
+
 def running_cancel(folder):
     from omni import capacity, text_route, segmented_text, queued_cancel as base
     from omni.running_cancel_check import verify as check
@@ -588,6 +629,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='processor-guard':
+        return [processor_guard(folder)]
     if name=='running-cancel':
         return [running_cancel(folder)]
     if name=='queued-cancel':
