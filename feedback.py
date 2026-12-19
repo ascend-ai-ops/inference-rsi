@@ -95,6 +95,21 @@ def compare_three(doc):
     result['tail_checks']=len(tails)
     return _block_stats(doc,result)
 
+def compare_alignment(folder):
+    from omni.entry_layout import verify
+    doc=load(folder/'pairs.json')
+    dump=folder/'lookup.s'
+    loop.check(loop.digest(dump)==doc['compiler']['disassembly_sha256'],'disassembly mismatch')
+    verify(dump.read_text(),doc['compiler']['live'])
+    tails=doc['tails']
+    loop.check([x['n'] for x in tails]==[*range(13),255,256,257,258,259]
+               and all(x['verified']==['baseline','aligned'] for x in tails),'wrong alignment tails')
+    result=_paired_50(doc,'off32','aligned','entry64-vs-32',64021)
+    result.update(tail_checks=len(tails),disassembly_verified=True,identical_loop_bytes=64,
+                  stores='2 STP',entry_mod64=[32,0],entry_spacing=256,same_page=True,
+                  padding_executed=False,shared_buffers=True,unroll=4)
+    return _block_stats(doc,result)
+
 def compare_stores(folder):
     from omni.store_check import verify
     doc=load(folder/'pairs.json')
@@ -215,6 +230,8 @@ def measure(folder,r):
         return [event(name,-1,0,'执行异常，先修复')]
     if name=='fifo-order':
         return [fifo_order(load(folder/'fifo.json'))]
+    if name=='entry64-vs-32':
+        return [compare_alignment(folder)]
     if name=='stp-vs-str':
         return [compare_stores(folder)]
     if name=='3-vs-4':

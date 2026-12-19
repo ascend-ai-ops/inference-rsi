@@ -43,6 +43,36 @@ def ask(role,instruction,payload):
         return dict(requested=model,reported=header[1] if header else None,role=role,
                     input_digest=cycle.key(prompt),answer=answer)
 
+def alignment_evidence(source):
+    """Distinguish function addresses from hot-loop branch targets for review."""
+    from statistics import median
+    doc=cycle.read(source/'pairs.json')
+    live=doc['compiler']['live']
+    dump=(source/'lookup.s').read_text()
+    # The independent scorer has already validated all instructions and loaded bytes.
+    starts=[int(re.search(r'^([0-9a-f]+) <_?lut_'+tag+r'>:',dump,re.M)[1],16)
+            for tag in ('off32','aligned')]
+    targets=[]
+    for start in starts:
+        branch=re.search(r'^\s*'+format(start+28,'x')+r':\s*cbnz\s+x2,\s*(?:0x)?([0-9a-f]+)',dump,re.M)
+        targets.append(int(branch[1],16))
+    origin=starts[0]
+    loop.check(starts[1]-origin==live['spacing'] and
+               [x%64 for x in targets]==[live[k]['loop_mod64'] for k in ('off32','aligned')],
+               'linked and loaded layout disagree')
+    layout=dict(function_offsets=[x-origin for x in starts],loop_offsets=[x-origin for x in targets],
+                function_spacing=live['spacing'],loop_spacing=targets[1]-targets[0],
+                loop_mod64=[v%64 for v in targets])
+    stats={}
+    for shape in doc['blocks'][0]['raw']:
+        pairs=[p for b in doc['blocks'] for p in b['raw'][shape]['pairs']['aligned']]
+        values=sorted(100*(p['a']-p['b'])/p['a'] for p in pairs)
+        deviations=sorted(abs(x-median(values)) for x in values)
+        stats[shape]=dict(n=len(values),wins=sum(x>0 for x in values),
+                          gain_pct_ranks_25_26=values[24:26],mad_pct_ranks_25_26=deviations[24:26])
+    return dict(layout=layout,order_statistics=stats,
+                basis='运行时以 A 函数入口为共同零点，所有偏移单位为字节。两函数入口均按 256 对齐。分支目的地址为循环入口。绝对虚拟地址未保存，已核验两组运行时余数、间距及相同的 64 字节机器码。逐对原始计时只留本地，另按 (a-b)/a 独立复算，提供有序第 25、26 项求均值复核中位数及 MAD。')
+
 def audit(data):
     # Only send bounded, recomputed aggregate measurements to the post-run reviewer.
     reviewed=[x for x in data['events'] if (loop.DB/x['run']/'proposal.json').is_file()]
@@ -53,6 +83,12 @@ def audit(data):
     payload=dict(question=cycle.read(source/'proposal.json')['answer'],
                  criteria=cycle.read(source/'review.json')['answer'],summary=row,
                  scope=cycle.read(source/'record.json')['limits'])
+    if row['topic'].endswith('/entry64-vs-32'):
+        payload['summary']=dict(row)
+        summary=payload['summary']
+        summary['function_spacing']=summary.pop('entry_spacing')
+        summary['loop_mod64']=summary.pop('entry_mod64')
+        payload['alignment_review']=alignment_evidence(source)
     if row['topic']=='jitter':
         # Same approved trial. Supply the signed offsets missing from the first review.
         doc=cycle.read(source/'result.json')
