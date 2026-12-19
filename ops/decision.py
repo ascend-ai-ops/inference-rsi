@@ -95,8 +95,14 @@ def evaluate_suite(docs, policy, required_scenarios):
             else:
                 reasons.append(f'no_capacity:{scene}')
 
-    reasons.extend(f'missing_scenario:{s}' for s in sorted(set(required_scenarios) - scenarios.keys()))
+    missing = set(required_scenarios) - scenarios.keys()
+    reasons.extend(f'missing_scenario:{s}' for s in sorted(missing))
     common, blocker = placement.intersect(inventories)
+    if not blocker and consistent and not missing and len(inventories) == len(docs):
+        capacity = placement.replica_capacity(common, policy)
+        if capacity:
+            result['replica_capacity'] = capacity
+            blocker = capacity['blocker']
     if blocker:
         reasons.append(blocker)
     if identity and consistent:

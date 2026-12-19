@@ -8,7 +8,8 @@ from loop import check
 RESOURCES = ('free_cores', 'free_devices')
 BLOCKERS = frozenset(('invalid_inventory', 'no_capacity', 'missing_numa', 'missing_device_ids',
                       'missing_device_memory', 'insufficient_device_memory',
-                      'no_common_node', 'no_common_numa', 'no_common_devices'))
+                      'no_common_node', 'no_common_numa', 'no_common_devices',
+                      'insufficient_replicas', 'insufficient_failover'))
 
 
 @dataclass
@@ -42,6 +43,33 @@ def memory_floor(policy):
     minimum = policy.get('min_device_memory_mib', 0)
     check(type(minimum) is int and minimum >= 0, 'invalid device memory minimum')
     return minimum
+
+
+def replica_requirements(policy):
+    target = policy.get('target_replicas', 1)
+    losses = policy.get('tolerated_node_failures', 0)
+    check(type(target) is int and target > 0, 'invalid replica target')
+    check(type(losses) is int and losses >= 0, 'invalid node failure count')
+    return target, losses
+
+
+def replica_capacity(nodes, policy):
+    """Use one bound per common node. Losing a node removes all its NUMA domains."""
+    if 'target_replicas' not in policy and 'tolerated_node_failures' not in policy:
+        return None
+    target, losses = replica_requirements(policy)
+    bounds = sorted((n['resource_upper_bound'] for n in nodes if n['resource_upper_bound']),
+                    reverse=True)
+    total = sum(bounds)
+    remaining = sum(bounds[losses:])
+    blocker = None
+    if total < target:
+        blocker = 'insufficient_replicas'
+    elif remaining < target:
+        blocker = 'insufficient_failover'
+    return dict(target_replicas=target, tolerated_node_failures=losses,
+                eligible_node_count=len(bounds), resource_upper_bound=total,
+                surviving_upper_bound=remaining, blocker=blocker)
 
 
 def device_memory(row):

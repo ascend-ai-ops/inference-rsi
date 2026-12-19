@@ -52,6 +52,9 @@ def main():
         result = contract.evaluate(doc, pipeline.read(args.policy))
         if 'nodes' in doc:
             result['placement'] = placement.inventory(result['service'], doc['nodes'], result['policy']).plans
+            capacity = placement.replica_capacity(result['placement'], result['policy'])
+            if capacity:
+                result['replica_capacity'] = capacity
     if args.action in ('evaluate', 'demo', 'suite', 'plan'):
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
         return

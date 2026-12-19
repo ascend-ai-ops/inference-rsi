@@ -104,6 +104,24 @@ def with_memory(bundle, amounts=(61440, 20480), cards=1):
     return result
 
 
+def with_cluster(bundle, qualified=(2, 1, 2)):
+    """Two single-card NUMA domains per synthetic node, with variable free memory."""
+    result = deepcopy(bundle)
+    for doc in result['documents']:
+        nodes = []
+        for index, count in enumerate(qualified):
+            domains = []
+            for domain in range(2):
+                key = fingerprint(['fixture-cluster', index, domain])
+                domains.append(dict(id=domain, free_cores=8, free_devices=1,
+                                    free_device_ids=[key],
+                                    free_device_memory_mib={key: 40960 if domain < count else 20480}))
+            nodes.append(dict(node=f'node-{index}', platform='kp', device='910B2',
+                              free_cores=16, free_devices=2, numa_domains=domains))
+        doc['nodes'] = nodes
+    return result
+
+
 def smoke():
     policy = json.loads(Path(__file__).with_name('example_slo.json').read_text())
     bundle = fixture()
@@ -176,6 +194,23 @@ def smoke():
           and swapped['suggestion']['topic'] == 'capacity', 'eligible memory moved between devices')
     checks.update(memory_qualified=qualified['review']['state'], memory_pooled=pooled['state'],
                   holdout_memory_swapped=swapped['state'])
+    cluster_policy = dict(identified, min_device_memory_mib=40960,
+                          target_replicas=3, tolerated_node_failures=1)
+    cluster = with_cluster(bundle)
+    initial = run(cluster, cluster_policy)
+    stable = plan(cluster, initial, cluster_policy, with_cluster(later))
+    check(stable['state'] == 'manual_review' and stable['replica_capacity']['surviving_upper_bound'] == 3,
+          'lost a complete replica on a valid cluster')
+    too_small = run(cluster, dict(cluster_policy, target_replicas=6))['review']
+    check(too_small['state'] == 'hold' and too_small['reasons'] == ['insufficient_replicas'],
+          'replica target above total capacity accepted')
+    changed = plan(cluster, initial, cluster_policy, with_cluster(later, (1, 2, 2)))
+    check(changed['state'] == 'hold' and changed['reasons'] == ['insufficient_failover']
+          and changed['replica_capacity']['scope'] == 'joint'
+          and changed['replica_capacity']['surviving_upper_bound'] == 2,
+          'node loss after device intersection ignored')
+    checks.update(node_loss_tolerated=stable['state'], replica_shortfall=too_small['state'],
+                  holdout_failover_shortfall=changed['state'])
     missing = deepcopy(bundle)
     missing['documents'].pop(2)
     must_hold('missing_mixed', missing)
@@ -252,6 +287,7 @@ def smoke():
                   shadow_regression=alarm['state'])
     return dict(schema='ops-smoke-v1', source='synthetic', checks=checks,
                 rehearsal_sha256=fingerprint([replay, success, alarm, shifted, drift, frozen, moved,
-                                               registered, partial_pool, replaced, qualified, swapped]),
+                                               registered, partial_pool, replaced, qualified, swapped,
+                                               stable, too_small, changed]),
                 receipt_sha256=fingerprint(receipt), completion_sha256=fingerprint(completion),
                 auto_promote=False)

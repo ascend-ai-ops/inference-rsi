@@ -42,6 +42,8 @@ def plan(bundle, receipt, policy, holdout=None):
                   rollback=None, eligible_nodes=[], suggestion=propose(frozen))
     if ref['state'] != 'manual_review':
         result['reasons'] = list(ref['reasons'])
+        if 'replica_capacity' in ref:
+            result['replica_capacity'] = dict(ref['replica_capacity'], scope='initial')
         return result
     if holdout is None:
         result['state'] = 'await_holdout'
@@ -86,6 +88,8 @@ def plan(bundle, receipt, policy, holdout=None):
     if new['state'] == 'hold':
         result.update(suggestion=propose(observed), reasons=list(new['reasons']))
         if any(r.split(':')[0] in placement.BLOCKERS for r in new['reasons']):
+            if 'replica_capacity' in new:
+                result['replica_capacity'] = dict(new['replica_capacity'], scope='holdout')
             result['suggestion'] = suggestion('capacity')
             return result
         if result['suggestion']['topic'] not in ('slo', 'regression', 'output'):
@@ -95,6 +99,11 @@ def plan(bundle, receipt, policy, holdout=None):
     inventories = (placement.inventory(ref['service'], doc['nodes'], policy)
                    for source in (bundle, holdout) for doc in source['documents'])
     common, blocker = placement.intersect(inventories)
+    if not blocker:
+        capacity = placement.replica_capacity(common, policy)
+        if capacity:
+            result['replica_capacity'] = dict(capacity, scope='joint')
+            blocker = capacity['blocker']
     if blocker:
         result['reasons'].append('node_changed' if blocker == 'no_common_node' else blocker)
         result['suggestion'] = suggestion('capacity')
