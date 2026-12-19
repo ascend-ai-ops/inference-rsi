@@ -95,6 +95,24 @@ def compare_three(doc):
     result['tail_checks']=len(tails)
     return _block_stats(doc,result)
 
+def first_image(folder):
+    from omni.first_image_check import verify as check_phase
+    src=loop.ROOT.parent/'tests/omni_gil/size16/E'
+    manifest=loop.DB/'1216-omni/source.json'
+    files=[src/'mixed.raw',src/'mixed.stages']
+    unknown=event('first-image',0,0,'历史时序核验不足，不计算贡献',verdict='undetermined')
+    if not all(p.is_file() for p in [*files,manifest]):
+        return unknown
+    hashes=load(manifest)
+    if any(loop.digest(p)!=hashes.get('E/'+p.name) for p in files):
+        return unknown
+    checked=check_phase(*(p.read_text() for p in files),load(folder/'result.json'))
+    if checked is None:
+        return unknown
+    return event('first-image',0,1,'仅分解原派发与图片预处理时间差，不计性能收益',
+                 **checked,validated='源文件摘要、四图线程唯一、同任务起止同线程、原派发在四图区间内、并列图开始一致、逐轮恒等式均通过',
+                 basis='逐轮三列依次为 F−B、D−B、F−D。其余 ns 均为八轮合计。相对 N 有符号变化 T=P+S，P 为图片时长变化，S 为派发间隔变化的相反数，正值表示等待增加。T≤0 不计算比例。')
+
 def handoff(folder):
     from omni.handoff_check import verify as check_intervals
     src=loop.ROOT.parent/'tests/omni_gil/size16/E'
@@ -262,6 +280,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='first-image':
+        return [first_image(folder)]
     if name=='handoff':
         return [handoff(folder)]
     if name=='fifo-order':

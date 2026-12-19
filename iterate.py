@@ -10,8 +10,9 @@ import loop
 import report
 
 # Local reviewed code only. A changed hypothesis needs its own test and evidence.
-LINKS={'handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
+LINKS={'first-image':'arrival','handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
 TRIALS=[
+    ('first-image','E 相对 N 的首图等待增量中，预处理区间增长是否占一半以上？','first_image',('first_image_check.py','handoff.py','handoff_check.py')),
     ('handoff','短文本复用线程较晚结束的间隔在三组首图结束后等待中均超过一半吗？','handoff',('handoff_check.py',)),
     ('short-str-3-vs-4','固定 STR 写回和入口对齐，短输入三路查表均比四路稳定更快吗？','short_unroll',('short_layout.py','local_search.py')),
     ('entry64-vs-32','四路 STP 循环入口按 64 字节对齐比偏移 32 字节更快吗？','entry_alignment',('entry_layout.py','local_search.py')),
@@ -31,10 +32,10 @@ def pending(trials,root,db,priority=None):
     known={cycle.read(p).get('trial_key') for p in db.glob('*/record.json')}
     for name,hyp,script,deps in trials:
         files=[root/'omni'/f for f in (script+'.py',*deps)]
-        if name in ('arrival','jitter','handoff'):
+        if name in ('arrival','jitter','handoff','first-image'):
             evidence=root.parent/'tests/omni_gil/size16/E'
             inputs=[evidence/'mixed.raw',evidence/'mixed.stages']
-            if name=='handoff':
+            if name in ('handoff','first-image'):
                 inputs.append(db/'1216-omni/source.json')
             if not all(p.is_file() for p in inputs):
                 continue
@@ -100,6 +101,11 @@ def proceed(args):
             loop.check(isinstance(data[k],str) and data[k].strip(),'missing result field')
         result.update(decision=data['decision'],next=data['next'],limits=data.get('limits','无卡研究'))
         result['feedback']=feedback.measure(folder,result)
+        if job['name']=='first-image':
+            row=result['feedback'][0]
+            verdict={'supported':'图片处理区间增长占首图等待增量一半以上','refuted':'图片处理区间增长项未超过一半',
+                     'no_increase':'首图等待没有增加','undetermined':'证据不足'}[row['verdict']]
+            result['decision']=f"{verdict}。奖励 0，惩罚 0。[时间分解](../archive/{folder.name}/first_image.md)"
         if job['name']=='handoff':
             row=result['feedback'][0]
             verdict={'refuted':'否证','supported':'支持','undetermined':'无法判定'}[row['verdict']]
