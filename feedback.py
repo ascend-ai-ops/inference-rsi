@@ -111,6 +111,53 @@ def _mixed_inputs():
         return None
     return raw,stages
 
+def natural(folder):
+    from omni import capacity, local_search as lut, queued_cancel, segmented_text, text_route
+    from omni.natural_check import verify as check
+    doc=load(folder/'result.json')
+    unknown=event('natural',0,0,'查表指纹、时序或完整配对证据不足',verdict='undetermined')
+    if 'blocker' in doc:
+        return unknown
+    try:
+        _,source=capacity.sources(loop.ROOT)
+        ns,_=text_route.reference(loop.ROOT)
+        pins=dict(scheduler=source['fingerprint'],entry=text_route.PIN,
+                  classifier='40a54fe69aa147f6e480cf16201d15cfc9fe21f48f0b2602dc0fc1f4d292ef1a',
+                  source='6fd9d9ad47a007f3d6476896cbaf26b9b1aed8704f61b29fb6a992c5305cbf75',
+                  binary=loop.digest(folder/'lookup.so'),table=lut.sha(bytes(lut.lookup_table())))
+        if (doc['pins']!=pins or loop.digest(folder/'lookup.c')!=pins['source']
+                or loop.digest(Path(segmented_text.__file__))!=pins['classifier']
+                or loop.digest(Path(queued_cancel.__file__))!='60ab7a30d4ee78f4eeff7a9b4c53a4cfcf99f17c1508e2f5792edc1e836858d5'
+                or doc['compiler']['function']!='unroll4' or doc['compiler']['seed']!=481330
+                or doc['compiler']['flags']!=lut.FLAGS):
+            return unknown
+        payloads=list(queued_cancel.inputs(ns))[:6]
+        if (''.join(p.request_id for p in payloads)!='qrsuvw'
+                or [segmented_text.eligible(p.request) for p in payloads]!=[False]*5+[True]):
+            return unknown
+        checked=check(doc)
+        if checked['verdict']=='undetermined':
+            return unknown
+        review={}
+        for name,rows in doc['loads'].items():
+            def wait_ns(arm):
+                t={action:ts for action,_,key,ts in arm['events'] if key=='w'}
+                return t['start']-t['put']
+            delta=[wait_ns(p['a'])-wait_ns(p['b']) for p in rows]
+            review[name]=dict(wait_delta_ns=delta,AB_wins=sum(d>0 for d in delta[::2]),
+                              BA_wins=sum(d>0 for d in delta[1::2]),
+                              all_before_start={k:sum(next(e[3] for e in p[k]['events'] if e[0]=='put' and e[2]=='w')
+                                        <min(e[3] for e in p[k]['events'] if e[0]=='start' and e[1]=='image')
+                                        for p in rows) for k in ('a','b')})
+    except (OSError,IndexError,KeyError,TypeError,ValueError,AttributeError,StopIteration):
+        return unknown
+    return event('natural',0,1,**checked,pins=pins,review=review,
+                 basis='本机自然结束，A 共享准入5，B 图4文1独立准入多一个调度线程。两组共用相同的图4文1线程池和四路展开C函数。'
+                       '每波连续提交5图和文本。每类5组每组10对AB/BA交替，保留全部样本。差值为A减B的排队纳秒。'
+                       '文本入队到开始和发布、图首入队到五图全部发布分别计时。early为文本发布先于最早图完成计算。'
+                       'active为计算中的图，inflight为已入队未发布，all_before_start为文本到达时尚无图片开始。'
+                       '逐图核对合成RGB的独立FP32参考输出摘要、边界、调用次数和顺序。仅计诊断证据。')
+
 def processor_guard(folder):
     from omni import processor_reference as ref, text_route, queued_cancel as base, segmented_text
     from omni.processor_guard_check import verify as check
@@ -629,6 +676,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='natural':
+        return [natural(folder)]
     if name=='processor-guard':
         return [processor_guard(folder)]
     if name=='running-cancel':

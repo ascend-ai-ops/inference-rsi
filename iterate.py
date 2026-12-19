@@ -10,8 +10,9 @@ import loop
 import report
 
 # Local reviewed code only. A changed hypothesis needs its own test and evidence.
-LINKS={'processor-guard':'arrival','running-cancel':'arrival','queued-cancel':'arrival','segmented-text':'arrival','text-route':'arrival','split-admission':'arrival','capacity':'arrival','parallel-parts':'arm64/3-vs-4','parallel-lut':'arm64/3-vs-4','entry-binding':'arrival','trace-binding':'arrival','call-bounds':'arrival','thread-clock':'arrival','image-call':'arrival','wave-images':'arrival','first-image':'arrival','handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
+LINKS={'natural':'arrival','processor-guard':'arrival','running-cancel':'arrival','queued-cancel':'arrival','segmented-text':'arrival','text-route':'arrival','split-admission':'arrival','capacity':'arrival','parallel-parts':'arm64/3-vs-4','parallel-lut':'arm64/3-vs-4','entry-binding':'arrival','trace-binding':'arrival','call-bounds':'arrival','thread-clock':'arrival','image-call':'arrival','wave-images':'arrival','first-image':'arrival','handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
 TRIALS=[
+    ('natural','五图自然完成 C 查表时，独立准入能否稳定缩短短文本排队？','natural',('natural_check.py','local_search.py','queued_cancel.py','queued_cancel_check.py','capacity.py','segmented_text.py','text_route.py','text_route_check.py')),
     ('processor-guard','处理器调用前检查一次取消状态，能否跳过已取消图片并保留正常请求行为？','processor_guard',('processor_guard_check.py','processor_reference.py','queued_cancel.py','queued_cancel_check.py','capacity.py','segmented_text.py','text_route.py','text_route_check.py')),
     ('running-cancel','取消运行中的首图能否提前派发第五图，何时才有线程执行它？','running_cancel',('running_cancel_check.py','queued_cancel.py','queued_cancel_check.py','capacity.py','segmented_text.py','text_route.py','text_route_check.py')),
     ('queued-cancel','图文分流后取消仍排队的第五图，能否避免执行和发布、保留短文本抢先完成并回收占用？','queued_cancel',('queued_cancel_check.py','capacity.py','segmented_text.py','text_route.py','text_route_check.py')),
@@ -47,7 +48,7 @@ def pending(trials,root,db,priority=None):
     known={cycle.read(p).get('trial_key') for p in db.glob('*/record.json')}
     for name,hyp,script,deps in trials:
         files=[root/'omni'/f for f in (script+'.py',*deps)]
-        if name in ('queued-cancel','running-cancel','processor-guard'):
+        if name in ('queued-cancel','running-cancel','processor-guard','natural'):
             from omni import capacity, text_route
             sources=set(capacity.FILES+text_route.FILES)
             if name=='processor-guard':
@@ -153,6 +154,10 @@ def proceed(args):
             loop.check(isinstance(data[k],str) and data[k].strip(),'missing result field')
         result.update(decision=data['decision'],next=data['next'],limits=data.get('limits','无卡研究'))
         result['feedback']=feedback.measure(folder,result)
+        if job['name']=='natural':
+            row=result['feedback'][0]
+            link=f"[自然混跑](../archive/{folder.name}/natural.md)" if (folder/'natural.md').exists() else ''
+            result['decision']=(f"{row['reason']}。奖励 {row['reward']}，惩罚 {row['punish']}，证据分 {row['evidence']}。{link}")
         if job['name']=='processor-guard':
             row=result['feedback'][0]
             link=f"[调用边界](../archive/{folder.name}/processor_guard.md)" if (folder/'processor_guard.md').exists() else ''
