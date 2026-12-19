@@ -111,6 +111,13 @@ def _mixed_inputs():
         return None
     return raw,stages
 
+def entry_binding(folder):
+    from omni.entry_binding_check import verify as check_entries
+    checked=check_entries(load(folder/'result.json'))
+    return event('entry-binding',0,1,'仅核对合成任务归属与独立入口的检测能力，无性能分',**checked,
+                 control='每轮同批四图的时间区间、原四标记与加入口核对三种方法。23个非恒等置换各一次。另测旧请求、旧入口时间、阶段入口过晚、调用入口过早、轮次不符。首尾两轮为正常任务。',
+                 validated='四标记取上下文，两个实际入口从独立传递的请求及图像参数取身份。计分器按驱动线程与输入逐项复核。新算法和基线均不读取驱动真值。若入口与标记共同错配，两路自洽不能证明真实归属。')
+
 def trace_binding(folder):
     from omni.trace_binding_check import verify as check_trace
     verified=check_trace(load(folder/'result.json'))
@@ -365,6 +372,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='entry-binding':
+        return [entry_binding(folder)]
     if name=='trace-binding':
         return [trace_binding(folder)]
     if name=='call-bounds':

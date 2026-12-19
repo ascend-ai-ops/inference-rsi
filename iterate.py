@@ -10,8 +10,9 @@ import loop
 import report
 
 # Local reviewed code only. A changed hypothesis needs its own test and evidence.
-LINKS={'trace-binding':'arrival','call-bounds':'arrival','thread-clock':'arrival','image-call':'arrival','wave-images':'arrival','first-image':'arrival','handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
+LINKS={'entry-binding':'arrival','trace-binding':'arrival','call-bounds':'arrival','thread-clock':'arrival','image-call':'arrival','wave-images':'arrival','first-image':'arrival','handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
 TRIALS=[
+    ('entry-binding','独立入口记录能识别四标记同步置换的整组错配吗？','entry_binding',('entry_binding_check.py','trace_binding.py','runtime/live_switch.py')),
     ('trace-binding','合成四图并发时，诊断插桩能否正确关联调用并拒绝八类错误证据？','trace_binding',('trace_binding_check.py','runtime/live_switch.py')),
     ('call-bounds','假设同步同线程嵌套，E 相对 N 的图像调用内墙钟差额是否必然增加？','call_bounds',('call_bounds_check.py','thread_clock.py','thread_clock_check.py','image_call.py','image_call_check.py','wave_images.py','wave_images_check.py','handoff.py','handoff_check.py')),
     ('thread-clock','混跑时 E 相对 N 增加的预处理时长中，墙钟差额增量超过线程 CPU 增量吗？','thread_clock',('thread_clock_check.py','image_call.py','image_call_check.py','wave_images.py','wave_images_check.py','handoff.py','handoff_check.py')),
@@ -111,6 +112,13 @@ def proceed(args):
             loop.check(isinstance(data[k],str) and data[k].strip(),'missing result field')
         result.update(decision=data['decision'],next=data['next'],limits=data.get('limits','无卡研究'))
         result['feedback']=feedback.measure(folder,result)
+        if job['name']=='entry-binding':
+            row=result['feedback'][0]
+            label={'supported':'支持','refuted':'否证','unproven':'证据不足'}[row['verdict']]
+            result['decision']=(f"四图合成整组错配，原四标记漏检 {row['baseline_misses']}/23，"
+                                f"独立入口拒绝 {row['permutation_rejected']}/23。{label}。"
+                                f"奖励 {row['reward']}，惩罚 {row['punish']}，证据分 {row['evidence']}。"
+                                f"[入口核对](../archive/{folder.name}/entry_binding.md)")
         if job['name']=='trace-binding':
             row=result['feedback'][0]
             outcome='全部通过' if row['verdict']=='supported' else '出现反例'
