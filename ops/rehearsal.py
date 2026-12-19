@@ -1,0 +1,79 @@
+"""Combine two engine comparisons with both independent holdout rehearsals."""
+from loop import check
+from . import contract, parity, pipeline, rollout
+from .next_review import suggestion
+
+
+def _arrivals(evaluations, policy):
+    # The four pairwise comparisons do not constrain the two diagonals.
+    # Recompute the range over every arm instead of combining partial maxima.
+    profiles = {}
+    for _, docs in evaluations:
+        for doc in docs:
+            scene = doc['service']['scenario']
+            profiles.setdefault(scene, []).append(contract.arrival_profile(doc['pairs']))
+    return {name: contract.arrival_stats(policy, *profiles[name]) for name in sorted(profiles)}
+
+
+def rehearse(initial, holdout, frozen, policy):
+    """Recompute from raw suites. Each pair is ordered left, right in both windows."""
+    for pair in (initial, holdout):
+        check(isinstance(pair, (list, tuple)) and len(pair) == 2, 'expected two engines per window')
+    first = [pipeline.evaluate_documents(bundle, policy) for bundle in initial]
+    original = parity._compare(*first, policy)
+    digest = pipeline.fingerprint(original)
+    check(digest == pipeline.fingerprint(frozen), 'initial parity drift')
+    reasons = []
+    result = dict(schema='ops-rehearsal-v1', source=original['source'], state='hold',
+                  auto_promote=False, initial_parity_sha256=digest, policy_sha256=original['policy_sha256'],
+                  holdout_inputs_sha256=[pipeline.fingerprint(b) for b in holdout],
+                  reasons=reasons, holdout=None, engines={}, arrival={}, suggestion=None)
+    if original['state'] != 'matched':
+        reasons.extend('initial:' + r for r in original['reasons'])
+        result['suggestion'] = original['suggestion']
+        return result
+    if any(bundle['source'] != original['source'] for bundle in holdout):
+        reasons.append('source_mismatch')
+        result['suggestion'] = suggestion('engine_conditions')
+        return result
+
+    second = [pipeline.evaluate_documents(bundle, policy) for bundle in holdout]
+    observed = parity._compare(*second, policy)
+    result['holdout'] = dict(state=observed['state'], parity_sha256=pipeline.fingerprint(observed),
+                             scenarios=observed['scenarios'], reasons=observed['reasons'])
+    reasons.extend('holdout:' + r for r in observed['reasons'])
+
+    # Keep rollback evidence local to its engine. Do not propagate version
+    # labels, node names or a routing decision to the joint result.
+    plans = {}
+    for side, before, after in zip(('left', 'right'), first, second):
+        plan = rollout._plan(before, policy, after)
+        plans[side] = plan
+        result['engines'][side] = dict(state=plan['state'], reasons=plan['reasons'],
+                                       plan_sha256=pipeline.fingerprint(plan))
+        if plan['state'] != 'manual_review':
+            reasons.append(side + ':' + plan['state'])
+    for plan in plans.values():
+        if plan['state'] == 'hold':
+            result['suggestion'] = plan['suggestion']
+            return result
+
+    # A matched first window plus two valid local plans establishes the same
+    # scene/round/role layout even if holdout outputs differ between engines.
+    result['arrival'] = _arrivals(first + second, policy)
+    for scene, stats in result['arrival'].items():
+        if stats['over_limit']:
+            reasons.append('joint_arrival_mismatch:' + scene)
+            result['suggestion'] = suggestion('arrival_schedule')
+    if reasons:
+        alarm = next((p['suggestion'] for p in plans.values() if p['state'] == 'rollback_review'), None)
+        result['suggestion'] = result['suggestion'] or alarm or observed['suggestion']
+    else:
+        result['state'] = 'manual_review'
+    return result
+
+
+def verify(initial, holdout, frozen, policy, saved):
+    result = rehearse(initial, holdout, frozen, policy)
+    check(pipeline.fingerprint(result) == pipeline.fingerprint(saved), 'joint rehearsal drift')
+    return result

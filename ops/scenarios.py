@@ -4,7 +4,7 @@ from pathlib import Path
 from copy import deepcopy
 
 from loop import check
-from . import parity
+from . import parity, rehearsal
 from .pipeline import fingerprint, normalize, run, verify
 from .rollout import plan
 
@@ -163,6 +163,34 @@ def smoke():
             record['image_sha256'] = fingerprint('different-image')
     image_drift = parity_hold('engine_image_drift', changed_image, 'new:image')
 
+    initial_pair = [bundle, other]
+    later_pair = [fixture(holdout=True), fixture('sglang', holdout=True)]
+    joint = rehearsal.rehearse(initial_pair, later_pair, aligned, policy)
+    check(joint['state'] == 'manual_review' and not joint['reasons'], 'joint rehearsal blocked')
+    changed_pair = deepcopy(later_pair)
+    for arm in ('baseline', 'candidate'):
+        event = changed_pair[1]['documents'][2]['pairs'][1][arm][2]['events'][0]
+        event[1] = event[1].replace('"ok"', '"different"')
+    changed_output = rehearsal.rehearse(initial_pair, changed_pair, aligned, policy)
+    check(changed_output['state'] == 'hold' and changed_output['reasons'] == ['holdout:mixed:output']
+          and all(p['state'] == 'manual_review' for p in changed_output['engines'].values()),
+          'independent plans masked inconsistent holdout output')
+    # Each pair differs by at most 60 ns. Opposite corners differ by 120 ns.
+    early, late = deepcopy(initial_pair), deepcopy(later_pair)
+    for source, delta in ((early[0], -60), (late[1], 60)):
+        for arm in ('baseline', 'candidate'):
+            row = source['documents'][2]['pairs'][1][arm][2]
+            row['start_ns'] += delta
+            for event in row['events']:
+                event[0] += delta
+    tolerance = dict(policy, arrival_tolerance_ns=100)
+    timed = parity.compare(early[0], run(early[0], tolerance), early[1], run(early[1], tolerance), tolerance)
+    spread = rehearsal.rehearse(early, late, timed, tolerance)
+    check(spread['state'] == 'hold' and spread['reasons'] == ['joint_arrival_mismatch:mixed']
+          and spread['arrival']['mixed']['max_spread_ns'] == 120, 'joint tolerance bypass')
+    checks.update(joint_rehearsal=joint['state'], joint_output_drift=changed_output['state'],
+                  joint_arrival_spread=spread['state'])
+
     def must_hold(name, case):
         report = run(case, policy)['review']
         check(report['state'] == 'hold' and report['reasons'], 'unsafe control '+name)
@@ -318,6 +346,6 @@ def smoke():
                 rehearsal_sha256=fingerprint([replay, success, alarm, shifted, drift, frozen, moved,
                                                registered, partial_pool, replaced, qualified, swapped,
                                                stable, too_small, changed, aligned, divergent,
-                                               permuted, image_drift]),
+                                               permuted, image_drift, joint, changed_output, spread]),
                 receipt_sha256=fingerprint(receipt), completion_sha256=fingerprint(completion),
                 auto_promote=False)

@@ -30,7 +30,8 @@ def normalize(doc):
     return doc
 
 
-def _evaluate(bundle, policy):
+def evaluate_documents(bundle, policy):
+    """Recompute a review and retain its normalized documents for local comparisons."""
     check(bundle['schema'] == 'ops-suite-v1', 'unknown suite schema')
     check(bundle['source'] in ('synthetic', 'recorded'), 'unknown source')
     check(isinstance(bundle['documents'], list), 'invalid document list')
@@ -46,12 +47,12 @@ def _evaluate(bundle, policy):
 
 
 def run(bundle, policy):
-    return _evaluate(bundle, policy)[0]
+    return evaluate_documents(bundle, policy)[0]
 
 
 def verified_documents(bundle, policy, receipt):
     """Return the exact normalized rows used for recomputation, for local joins only."""
-    expected, docs = _evaluate(bundle, policy)
+    expected, docs = evaluate_documents(bundle, policy)
     check(fingerprint(receipt) == fingerprint(expected), 'service review drift')
     return expected, docs
 

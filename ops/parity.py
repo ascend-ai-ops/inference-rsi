@@ -92,8 +92,15 @@ def _scene(left, right, policy):
 
 def compare(left, left_review, right, right_review, policy):
     """Check a fixed pair of reviews. No latency ranking, routing or rewards."""
-    a, first = pipeline.verified_documents(left, policy, left_review)
-    b, second = pipeline.verified_documents(right, policy, right_review)
+    first = pipeline.verified_documents(left, policy, left_review)
+    second = pipeline.verified_documents(right, policy, right_review)
+    return _compare(first, second, policy)
+
+
+def _compare(left, right, policy):
+    """Use two evaluations just recomputed under the same policy."""
+    a, first = left
+    b, second = right
     reasons = []
     result = dict(schema='ops-parity-v1', state='hold', auto_promote=False,
                   left_review_sha256=pipeline.fingerprint(a), right_review_sha256=pipeline.fingerprint(b),

@@ -141,6 +141,24 @@ python3 -m ops plan runs/ops/suite.json --review runs/ops/review.json --holdout 
 
 若独立窗口出现输出分歧或服务退化，`rollback_review` 给出首轮基线供人工复核。样本复用、配置变化或资源不足会阻断演练。两窗口都达标时，只在共同可用的节点上给出保守容量上界，进入 `manual_review`。没有调度器写入、在线切流或实际回滚。建议须经原有 RSI 登记和审核后才能成为实验。
 
+单引擎演练还会核对逐轮 AB 或 BA 顺序、计时口径和每个位置的提示令牌数。复测可以使用新内容，样本重复出现的位置应保持一致。按固定场景顺序分别为输入和图像的首次出现编号，后续重复沿用同一编号。这样可以区分同一波次两次请求同图与隔一轮才再次请求同图。旧资料若两侧都缺少计时或纯文本前缀证据，只能沿用原有单引擎判断，不能据此推断引擎之间等价。
+
+### 双引擎联合复测
+
+先按「逐请求核对两个引擎」生成首轮的两份输入和 `parity.json`。以下示例让两个引擎复测同一批新请求，首轮与留出窗口的引擎顺序一致。
+
+```sh
+python3 -m ops demo --holdout --engine vllm > runs/ops/chat-held.json
+python3 -m ops demo --holdout --engine sglang > runs/ops/completion-held.json
+python3 -m ops rehearse --initial runs/ops/chat.json runs/ops/completion.json --holdout runs/ops/chat-held.json runs/ops/completion-held.json --parity runs/ops/parity.json > runs/ops/rehearsal.json
+python3 -m ops rehearse --initial runs/ops/chat.json runs/ops/completion.json --holdout runs/ops/chat-held.json runs/ops/completion-held.json --parity runs/ops/parity.json --verify runs/ops/rehearsal.json
+```
+
+1. `rehearse` 使用同一策略重算首轮两份记录，核验已冻结的 `parity` 结果。首轮未对齐或复测来源不同就暂停。交换首轮左右输入、改变策略或改动首轮结论会导致复算失败。
+2. 分别重算留出窗口的跨引擎差异，以及每个引擎从首轮到留出的独立演练。两边都满足自身要求，仍可能对相同输入给出不同结果。反过来，两次跨引擎结果一致，也可能是复用了首轮样本，或共同改变了采集条件。
+3. 每个位置再对两个引擎、两个窗口、原版和候选共八个相对到达时刻求极差。合成例中左侧首轮比参考时刻早 60 ns，右侧留出晚 60 ns，其余两组都准时。逐对检查均在 100 ns 容差内，联合跨度达到 120 ns，应暂停归因。
+4. `ops-rehearsal-v1` 记录输入和判定摘要、各侧状态、差异原因与一项复核建议。只有首轮与留出均对齐、两次独立演练和全局到达检查均通过时，才进入 `manual_review`。其余情况为 `hold` 或输入核验失败。单侧 `rollback_review` 只保留在该引擎下，联合结果不指定回退版本、部署节点或流量操作。两个引擎的资源上界分别复算，不代表能同时部署。
+
 ### 私有仓库验证
 
 维护者可在已同步的 `codex/service-ops-ci` 分支执行下列命令。派发前检查个人私有仓库、用量、暂停标记、远端提交与已有任务。其他克隆可直接运行上面的离线步骤。

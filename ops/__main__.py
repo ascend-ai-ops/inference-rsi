@@ -7,7 +7,7 @@ import sys
 import cycle
 import loop
 import report
-from . import contract, parity, pipeline, placement, rollout, scenarios, summary
+from . import contract, parity, pipeline, placement, rehearsal, rollout, scenarios, summary
 
 
 def main():
@@ -27,6 +27,12 @@ def main():
     engines.add_argument('--right-review', type=Path, required=True)
     engines.add_argument('--policy', type=Path, default=summary.POLICY)
     engines.add_argument('--verify', type=Path, help='复算保存的跨引擎结论')
+    joint = commands.add_parser('rehearse', help='联合复算两引擎的首轮、留出与回退演练')
+    joint.add_argument('--initial', type=Path, nargs=2, metavar=('LEFT', 'RIGHT'), required=True)
+    joint.add_argument('--holdout', type=Path, nargs=2, metavar=('LEFT', 'RIGHT'), required=True)
+    joint.add_argument('--parity', type=Path, required=True, help='已冻结的首轮跨引擎记录')
+    joint.add_argument('--policy', type=Path, default=summary.POLICY)
+    joint.add_argument('--verify', type=Path, help='复算保存的联合演练结果')
     plan = commands.add_parser('plan', help='复核已冻结的结果，生成 RSI 建议或回退演练')
     plan.add_argument('file', type=Path)
     plan.add_argument('--review', type=Path, required=True)
@@ -54,6 +60,11 @@ def main():
                                              args.right_review, args.policy)]
         result = (parity.verify(*inputs, pipeline.read(args.verify)) if args.verify
                   else parity.compare(*inputs))
+    elif args.action == 'rehearse':
+        windows = [[pipeline.read(p) for p in pair] for pair in (args.initial, args.holdout)]
+        inputs = [*windows, pipeline.read(args.parity), pipeline.read(args.policy)]
+        result = (rehearsal.verify(*inputs, pipeline.read(args.verify)) if args.verify
+                  else rehearsal.rehearse(*inputs))
     elif args.action == 'plan':
         result = rollout.plan(pipeline.read(args.file), pipeline.read(args.review),
                               pipeline.read(args.policy),
@@ -70,7 +81,7 @@ def main():
             capacity = placement.replica_capacity(result['placement'], result['policy'])
             if capacity:
                 result['replica_capacity'] = capacity
-    if args.action in ('evaluate', 'demo', 'suite', 'plan', 'parity'):
+    if args.action in ('evaluate', 'demo', 'suite', 'plan', 'parity', 'rehearse'):
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
         return
     with cycle.locked() as acquired:
