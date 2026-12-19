@@ -82,6 +82,17 @@ def with_numa(bundle, device_domain=0, cores=(8, 8)):
     return data
 
 
+def with_devices(bundle, first='a', second='b'):
+    """Two synthetic cards, one per NUMA domain. No host discovery."""
+    result = with_numa(bundle)
+    for doc in result['documents']:
+        node = doc['nodes'][0]
+        node['free_devices'] = 2
+        for domain, token in zip(node['numa_domains'], (first, second)):
+            domain.update(free_devices=1, free_device_ids=[fingerprint(['fixture-card', token])])
+    return result
+
+
 def smoke():
     policy = json.loads(Path(__file__).with_name('example_slo.json').read_text())
     bundle = fixture()
@@ -121,6 +132,25 @@ def smoke():
     check(moved['state'] == 'hold' and moved['reasons'] == ['no_common_numa']
           and moved['suggestion']['topic'] == 'capacity', 'NUMA drift accepted')
     checks.update(numa_colocated=frozen['review']['state'], holdout_numa_changed=moved['state'])
+    identified = dict(strict, require_device_ids=True)
+    devices = with_devices(bundle)
+    registered = run(devices, identified)
+    check(registered['review']['state'] == 'manual_review' and
+          registered['review']['eligible_nodes'][0]['resource_upper_bound'] == 2,
+          'identified device bound')
+    duplicate = run(with_devices(bundle, 'a', 'a'), identified)['review']
+    check(duplicate['state'] == 'hold' and 'invalid_inventory:new' in duplicate['reasons'],
+          'duplicate device ownership accepted')
+    later = fixture(holdout=True)
+    partial_pool = plan(devices, registered, identified, with_devices(later, 'a', 'c'))
+    check(partial_pool['state'] == 'manual_review' and
+          partial_pool['eligible_nodes'][0]['resource_upper_bound'] == 1,
+          'partial card intersection overcounted')
+    replaced = plan(devices, registered, identified, with_devices(later, 'c', 'd'))
+    check(replaced['state'] == 'hold' and replaced['reasons'] == ['no_common_devices']
+          and replaced['suggestion']['topic'] == 'capacity', 'replacement devices accepted')
+    checks.update(duplicate_device=duplicate['state'], partial_device_pool=partial_pool['state'],
+                  holdout_device_replacement=replaced['state'])
     missing = deepcopy(bundle)
     missing['documents'].pop(2)
     must_hold('missing_mixed', missing)
@@ -196,6 +226,7 @@ def smoke():
     checks.update(holdout_reuse=replay['state'], independent_window=success['state'],
                   shadow_regression=alarm['state'])
     return dict(schema='ops-smoke-v1', source='synthetic', checks=checks,
-                rehearsal_sha256=fingerprint([replay, success, alarm, shifted, drift, frozen, moved]),
+                rehearsal_sha256=fingerprint([replay, success, alarm, shifted, drift, frozen, moved,
+                                               registered, partial_pool, replaced]),
                 receipt_sha256=fingerprint(receipt), completion_sha256=fingerprint(completion),
                 auto_promote=False)

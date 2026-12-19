@@ -83,22 +83,17 @@ def plan(bundle, receipt, policy, holdout=None):
     if result['reasons']:
         result['suggestion'] = suggestion('cache')
         return result
-    # A held window exposes no placement suggestions. Recompute its bounds before
-    # ascribing a regression to a revision, even when the node name is unchanged.
-    inventories = [ref['eligible_nodes']]
     if new['state'] == 'hold':
         result.update(suggestion=propose(observed), reasons=list(new['reasons']))
-        if any(r.split(':')[0] in ('invalid_inventory', 'no_capacity', 'missing_numa',
-                                   'no_common_node', 'no_common_numa') for r in new['reasons']):
+        if any(r.split(':')[0] in placement.BLOCKERS for r in new['reasons']):
             result['suggestion'] = suggestion('capacity')
             return result
         if result['suggestion']['topic'] not in ('slo', 'regression', 'output'):
             return result
-        inventories.extend(placement.fit(ref['service'], doc['nodes'],
-                                          require_numa=policy.get('require_numa', False))
-                           for doc in holdout['documents'])
-    else:
-        inventories.append(new['eligible_nodes'])
+    # Receipts deliberately omit device identities. Rejoin all source inventories,
+    # including a held window, before attributing drift to a service revision.
+    inventories = (placement.inventory(ref['service'], doc['nodes'], policy)
+                   for source in (bundle, holdout) for doc in source['documents'])
     common, blocker = placement.intersect(inventories)
     if blocker:
         result['reasons'].append('node_changed' if blocker == 'no_common_node' else blocker)

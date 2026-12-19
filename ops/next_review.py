@@ -1,5 +1,7 @@
 """One offline question per verified ops receipt. No execution or reward."""
 
+from .placement import BLOCKERS
+
 # Each question has one variable and a condition that stops the comparison.
 _PLANS = {
     'policy': (
@@ -33,7 +35,7 @@ _PLANS = {
     'capacity': (
         '是否有同一节点在所有场景和复测窗口中都满足单副本的核卡与 NUMA 要求？',
         '候选放置位置，固定平台、卡型和单副本资源需求。',
-        '清单无效、缺少必需的拓扑或无共同放置位置时停止。核卡余量只能给出副本数上界。'),
+        '设备重复计数、缺少要求的拓扑或标识、无共同可用核卡时停止。清单只能给出副本数上界。'),
     'slo': (
         '同机同负载复测时，候选能否让各角色的每个请求都达标？',
         '服务版本，沿用已冻结的各角色时延上限。',
@@ -89,7 +91,7 @@ def _topic(review):
         return 'input'
     if 'output_mismatch' in codes:
         return 'output'
-    if codes & {'invalid_inventory', 'no_capacity', 'no_common_node', 'missing_numa', 'no_common_numa'}:
+    if codes & BLOCKERS:
         return 'capacity'
     if 'slo' in codes:
         return 'slo'

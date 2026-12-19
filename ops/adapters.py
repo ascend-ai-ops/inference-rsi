@@ -11,6 +11,7 @@ import re
 from loop import check
 from .service import times
 from .cache import image_records
+from .placement import device_ids
 
 
 def _object(items):
@@ -137,6 +138,13 @@ def _fields(source, names):
     return {key: source[key] for key in names}
 
 
+def _resource(row, fields):
+    clean = _fields(row, fields)
+    if 'free_device_ids' in row:
+        clean['free_device_ids'] = device_ids(row)
+    return clean
+
+
 def convert(doc):
     """Return sanitized waves. Pass the result to contract.evaluate for pair/SLO checks."""
     check(isinstance(doc, dict) and doc.get('schema') == 'ops-sse-v1', 'unsupported SSE format')
@@ -151,11 +159,11 @@ def convert(doc):
         fields = ('node', 'platform', 'device', 'free_cores', 'free_devices')
         result['nodes'] = []
         for node in doc['nodes']:
-            clean = _fields(node, fields)
+            clean = _resource(node, fields)
             if 'numa_domains' in node:
                 domains = node['numa_domains']
                 check(isinstance(domains, list), 'invalid NUMA domains')
-                clean['numa_domains'] = [_fields(d, ('id', 'free_cores', 'free_devices')) for d in domains]
+                clean['numa_domains'] = [_resource(d, ('id', 'free_cores', 'free_devices')) for d in domains]
             result['nodes'].append(clean)
     check(isinstance(doc.get('pairs'), list) and doc['pairs'], 'missing pairs')
     for raw in doc['pairs']:

@@ -75,16 +75,19 @@ def evaluate_suite(docs, policy, required_scenarios):
                 reasons.append(f"{scene}:slo:{role}:{stats['passed']}/{stats['n']}")
 
         try:
-            plans = placement.fit(service, doc.get('nodes', []),
-                                  require_numa=policy.get('require_numa', False))
+            snapshot = placement.inventory(service, doc.get('nodes', []), policy)
+            plans = snapshot.plans
         except INVALID:
             reasons.append(f'invalid_inventory:{scene}')
             continue
-        inventories.append(plans)
+        inventories.append(snapshot)
         if not any(p['resource_upper_bound'] for p in plans):
             matching = [p for p in plans if p['platform_match']]
             if matching and all(p['scope'] == 'missing_numa' for p in matching):
                 reasons.append(f'missing_numa:{scene}')
+            elif (policy.get('require_device_ids') and matching and
+                  all(p['device_evidence'] == 'counts_only' for p in matching)):
+                reasons.append(f'missing_device_ids:{scene}')
             else:
                 reasons.append(f'no_capacity:{scene}')
 

@@ -11,6 +11,7 @@ METRICS = ('ttft', 'tpot', 'e2e')
 def validate_policy(policy):
     check(isinstance(policy['name'], str) and policy['name'].strip(), 'missing SLO name')
     check(type(policy.get('require_numa', False)) is bool, 'invalid NUMA requirement')
+    check(type(policy.get('require_device_ids', False)) is bool, 'invalid device ID requirement')
     tolerance = policy.get('arrival_tolerance_ns', 0)
     check(type(tolerance) is int and tolerance >= 0, 'invalid arrival tolerance')
     check(policy['limits_ms'], 'missing SLOs')

@@ -52,7 +52,8 @@ def main():
         result = contract.evaluate(doc, pipeline.read(args.policy))
         if 'nodes' in doc:
             result['placement'] = contract.fit(result['service'], doc['nodes'],
-                                               require_numa=result['policy'].get('require_numa', False))
+                                               require_numa=result['policy'].get('require_numa', False),
+                                               require_device_ids=result['policy'].get('require_device_ids', False))
     if args.action in ('evaluate', 'demo', 'suite', 'plan'):
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
         return
