@@ -95,6 +95,20 @@ def compare_three(doc):
     result['tail_checks']=len(tails)
     return _block_stats(doc,result)
 
+def handoff(folder):
+    from omni.handoff_check import verify as check_intervals
+    src=loop.ROOT.parent/'tests/omni_gil/size16/E'
+    manifest=loop.DB/'1216-omni/source.json'
+    files=[src/'mixed.raw',src/'mixed.stages']
+    if not all(p.is_file() for p in [*files,manifest]):
+        return event('handoff',0,0,'缺少历史时序或摘要',verdict='undetermined')
+    hashes=load(manifest)
+    loop.check(all(loop.digest(p)==hashes.get('E/'+p.name) for p in files),'historical evidence drift')
+    groups,verdict=check_intervals(*(p.read_text() for p in files),load(folder/'result.json'))
+    return event('handoff',0,int(verdict!='undetermined'),'历史图文混跑等待分解，不计性能收益',
+                 verdict=verdict,groups=groups,
+                 basis='原派发。wait_ns、first_ns、q_ns、h_ns、residual_ns 均为八轮合计，等待=首图等待+Q，Q=H+残差。')
+
 def compare_short(folder):
     from omni.short_layout import verify
     doc=load(folder/'pairs.json')
@@ -248,6 +262,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='handoff':
+        return [handoff(folder)]
     if name=='fifo-order':
         return [fifo_order(load(folder/'fifo.json'))]
     if name=='short-str-3-vs-4':

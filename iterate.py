@@ -10,8 +10,9 @@ import loop
 import report
 
 # Local reviewed code only. A changed hypothesis needs its own test and evidence.
-LINKS={'short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
+LINKS={'handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
 TRIALS=[
+    ('handoff','短文本复用线程较晚结束的间隔在三组首图结束后等待中均超过一半吗？','handoff',('handoff_check.py',)),
     ('short-str-3-vs-4','固定 STR 写回和入口对齐，短输入三路查表均比四路稳定更快吗？','short_unroll',('short_layout.py','local_search.py')),
     ('entry64-vs-32','四路 STP 循环入口按 64 字节对齐比偏移 32 字节更快吗？','entry_alignment',('entry_layout.py','local_search.py')),
     ('stp-vs-str','固定四路查表，成对写回在五种负载上均比单值写回快吗？','store_pair',('store_check.py','local_search.py')),
@@ -30,9 +31,11 @@ def pending(trials,root,db,priority=None):
     known={cycle.read(p).get('trial_key') for p in db.glob('*/record.json')}
     for name,hyp,script,deps in trials:
         files=[root/'omni'/f for f in (script+'.py',*deps)]
-        if name in ('arrival','jitter'):
+        if name in ('arrival','jitter','handoff'):
             evidence=root.parent/'tests/omni_gil/size16/E'
             inputs=[evidence/'mixed.raw',evidence/'mixed.stages']
+            if name=='handoff':
+                inputs.append(db/'1216-omni/source.json')
             if not all(p.is_file() for p in inputs):
                 continue
             signature=cycle.key([name,*(loop.digest(p) for p in files+inputs)])
@@ -97,6 +100,11 @@ def proceed(args):
             loop.check(isinstance(data[k],str) and data[k].strip(),'missing result field')
         result.update(decision=data['decision'],next=data['next'],limits=data.get('limits','无卡研究'))
         result['feedback']=feedback.measure(folder,result)
+        if job['name']=='handoff':
+            row=result['feedback'][0]
+            verdict={'refuted':'否证','supported':'支持','undetermined':'无法判定'}[row['verdict']]
+            result['decision']=(f"复用线程晚结束的间隔占首图结束后等待的比例三组均过半，{verdict}。奖励 0，惩罚 0。"
+                                f"[等待分解](../archive/{folder.name}/handoff.md)")
         if job['name']=='fifo-order':
             row=result['feedback'][0]
             a,b=(row['groups'][k]['p95_ns']/1e6 for k in ('alternating','clustered'))
