@@ -1,0 +1,57 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from . import pipeline, scenarios
+
+
+class PipelineTests(unittest.TestCase):
+    def setUp(self):
+        self.bundle = scenarios.fixture()
+        self.policy = pipeline.read(Path(__file__).with_name('example_slo.json'))
+
+    def test_smoke(self):
+        result = scenarios.smoke()
+        self.assertFalse(result['auto_promote'])
+        self.assertEqual(result['checks'], dict(complete='manual_review', completion_parity='matched',
+            mixed_short_regression='hold', output_mismatch='hold', no_capacity='hold',
+            missing_mixed='hold', truncated_stream='rejected'))
+
+    def test_receipt_is_bound_to_inputs_and_policy(self):
+        receipt = pipeline.run(self.bundle, self.policy)
+        self.assertEqual(receipt, pipeline.verify(self.bundle, self.policy, receipt))
+        with self.assertRaises(ValueError):
+            pipeline.verify(self.bundle, dict(self.policy, name='changed'), receipt)
+        with self.assertRaises(ValueError):
+            pipeline.verify(dict(self.bundle, source='recorded'), self.policy, receipt)
+        receipt['review']['auto_promote'] = True
+        with self.assertRaises(ValueError):
+            pipeline.verify(self.bundle, self.policy, receipt)
+
+    def test_no_raw_events_in_receipt(self):
+        row = self.bundle['documents'][0]['pairs'][0]['baseline'][0]
+        row['events'][1][1] = row['events'][1][1].replace('"ok"', '"sensitive-token"')
+        receipt = pipeline.run(self.bundle, self.policy)
+        self.assertEqual(receipt['review']['state'], 'hold')
+        for key in ('sensitive-token', 'data:', row['id'], row['input']):
+            self.assertNotIn(key, json.dumps(receipt))
+
+    def test_wave_and_sse_combination(self):
+        docs = self.bundle['documents']
+        before = pipeline.run(self.bundle, self.policy)
+        docs[1] = pipeline.normalize(docs[1])
+        after = pipeline.run(self.bundle, self.policy)
+        self.assertEqual(after['review'], before['review'])
+        self.assertNotEqual(after['inputs_sha256'], before['inputs_sha256'])
+
+    def test_unrecognized_input_and_ambiguous_json(self):
+        for key in ('schema','source'):
+            with self.assertRaises(ValueError):
+                pipeline.run(dict(self.bundle, **{key:'unknown'}), self.policy)
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'input.json'
+            for obj in ('{"a":true,"a":false}', '{"a":NaN}', '{"a":-Infinity}'):
+                path.write_text(obj)
+                with self.assertRaises(ValueError):
+                    pipeline.read(path)

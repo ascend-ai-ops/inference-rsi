@@ -1,0 +1,9 @@
+{
+  "name": "illustrative-v1",
+  "limits_ms": {
+    "text": {"ttft": 150, "tpot": 12, "e2e": 330},
+    "image": {"ttft": 700, "tpot": 50, "e2e": 850},
+    "short": {"ttft": 200, "tpot": 100, "e2e": 300},
+    "long": {"ttft": 200, "tpot": 30, "e2e": 2100}
+  }
+}

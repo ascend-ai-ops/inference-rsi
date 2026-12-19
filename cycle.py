@@ -127,7 +127,8 @@ def step(args):
         write(RUN/'availability.json',devices)
     src=online.bundle()[1]
     software=key({str(p.relative_to(ROOT)):loop.digest(p) for p in
-                  [*ROOT.glob('*.py'),*(ROOT/'omni').glob('*.py')]})
+                  [*ROOT.glob('*.py'),*(ROOT/'omni').glob('*.py'),
+                   *(ROOT/'ops').glob('*.py'),*(ROOT/'ops').glob('*.json')]})
     prior=state.get('last','1219-mixed' if (loop.DB/'1219-mixed').exists() else 'origin')
     target=None
     for name,info in devices.items():

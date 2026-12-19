@@ -7,7 +7,7 @@ from loop import ROOT,DB
 def show(value):
     return str(value).replace('|','/').replace('\n',' ')[:180]
 
-def refresh():
+def refresh(update_ops=True):
     runs=ROOT/'runs'
     def read(path):
         return json.loads(path.read_text()) if path.is_file() else {}
@@ -29,6 +29,19 @@ def refresh():
                 refs.append(f'[{title}](../archive/{path.parent.name}/{name})')
         rows.append('| '+' | '.join([label,show(t.get('kind','历史')),show(row),' · '.join(refs)])+' |')
     lines=['# Omni 推理优化记录','', '状态按最近一次运行更新，时间为北京时间。','']
+    # Only workstations with the local service archives opt in. A missing
+    # historical source must not block collection or silently show stale data.
+    follow=(runs/'ops/follow').exists()
+    if follow and update_ops and not (ROOT/'PAUSE').exists():
+        try:
+            from ops import summary
+            summary.refresh(ROOT)
+        except (OSError,ValueError,KeyError,TypeError,ArithmeticError,IndexError,AttributeError) as exc:
+            lines.append(f'服务档案复算失败（{type(exc).__name__}）。请运行 python3 -m ops replay 排查，旧快照仅供参考。')
+        else:
+            lines.append('[异构推理服务评估](OPS.md)')
+    elif (runs/'OPS.md').exists():
+        lines.append('[异构推理服务评估](OPS.md)' if follow else '[最近一次服务快照，未联动](OPS.md)')
     if (runs/'FEEDBACK.md').exists():
         lines.append('[奖励与惩罚](FEEDBACK.md)')
     if (runs/'council/LATEST.md').exists():

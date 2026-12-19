@@ -6,8 +6,8 @@ from statistics import median
 import zipfile
 
 import loop
+import online
 from omni.local_search import assess
-from omni.score import evaluate
 
 VERSION='omni-reward-v1'
 
@@ -201,14 +201,24 @@ def fifo_order(doc):
                  count_per_group=16000,rank=15200,service_ns=8000000,
                  anchor='零时刻空队列接收首请求，首请求不计分，跨周期不重置')
 
+def verified_service(folder, record):
+    if record.get('kind')!='online' or record.get('error') or record.get('decision')=='invalid':
+        return None
+    try:
+        result=online.verify(folder)
+        return result if record.get('decision')==result['status'] else None
+    except (OSError,ValueError,TypeError,KeyError,IndexError,ArithmeticError,AttributeError):
+        return None
+
 def measure(folder,r):
     name=r.get('name','')
     if r.get('kind')=='github-cpu':
         return github(folder,'aarch64')+github(folder,'x86_64')
     if r.get('kind')=='online':
-        if not all((folder/k).exists() for k in ('mixed.raw','bench.json','exit.code')) or (folder/'exit.code').read_text().strip()!='0':
-            return [event('npu/batch',0,0,'采集未完成，等待复核')]
-        return [service(evaluate(load(folder/'bench.json'),[json.loads(l) for l in (folder/'mixed.raw').read_text().splitlines()]))]
+        result=verified_service(folder,r)
+        if result is None:
+            return [event('npu/batch',0,0,'实机记录未通过复验，等待复核')]
+        return [service(result)]
     if r.get('kind')!='codex':
         return []
     if r.get('error'):

@@ -2,6 +2,12 @@
 
 针对异构推理的持续实验与回归验证。首个实验使用 MiniCPM-o 4.5 的图像归一化和图文并发。每轮固定原版和评估条件，生成候选，验证输出，记录收益与回退，再选择下一项可证伪的假设。框架不自动替换生产代码。
 
+## 跨框架服务评估
+
+[半年到一年演进计划与验收](ops/README.md)。本机初验报告保存在 `runs/OPS.md`。
+
+`python3 -m ops evaluate ops/example.json` 可离线核对同机 A/B、分角色时延目标、每卡达标吞吐和资源上界。具备宿主历史资料时，`python3 -m ops replay --follow` 复算 SGLang、vLLM-Ascend、Omni 与 RSI 档案，并随现有状态页更新。用 `python3 -m ops unfollow` 停止联动。用 `python3 -m ops demo` 联调流式适配器、跨场景复核、资源约束和异常拦截。示例 SLO 只用于演示，服务复算不授予新积分或发布权限。
+
 ## 快速运行
 
 Linux 或 macOS，Python 3.9+、C11 编译器。Pillow 用于本地流式模拟服务测试。缺少它时跳过两项集成测试。仅 CPU 实验无需模型和昇腾卡。

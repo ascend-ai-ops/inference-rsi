@@ -30,9 +30,14 @@ def budget(items):
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('--dispatch',action='store_true')
+    action=parser.add_mutually_exclusive_group()
+    action.add_argument('--dispatch',action='store_true')
+    action.add_argument('--status',action='store_true',help='read the workflow and jobs for this exact commit')
+    parser.add_argument('--branch',choices=('main','codex/service-ops-ci'),default='main')
     args=parser.parse_args()
-    if Path('PAUSE').exists():
+    primary=Path(git('rev-parse','--git-common-dir')).resolve().parent
+    if not args.status and (Path('PAUSE').exists() or (primary/'PAUSE').exists()):
+        print('PAUSED')
         return
     match=re.fullmatch(r'https://github.com/([\w-]+)/inference-rsi(?:\.git)?',git('remote','get-url','origin'))
     if not match:
@@ -51,18 +56,34 @@ def main():
     user=api('user')
     if user['login']!=owner or user['plan']['name']!='free' or not api(root)['private']:
         raise ValueError('Expected a private personal GitHub Free repository')
+    head=git('rev-parse','HEAD')
+    workflow=root+'/actions/workflows/omni.yml'
+    if args.status:
+        runs=api(workflow+'/runs?head_sha='+head+'&per_page=30')['workflow_runs']
+        for run in runs:
+            if run['head_branch']!=args.branch or run['head_sha']!=head:
+                continue
+            print(run['html_url'],run['status'],run.get('conclusion'),head)
+            for job in api(root+'/actions/runs/'+str(run['id'])+'/jobs')['jobs']:
+                print(job['name'],job['status'],job.get('conclusion'),job['html_url'])
+                for step in job.get('steps',[]):
+                    if step.get('conclusion')=='failure':
+                        print('Failed step',step['name'])
+            return
+        print('No run yet for',head)
+        return
     billing=api('users/'+owner+'/settings/billing/usage/summary?product=actions')
     used=budget(billing['usageItems'])
     print('Usage guard (USD, including public activity)',round(used,4))
-    head=git('rev-parse','HEAD')
-    if head!=api(root+'/git/ref/heads/main')['object']['sha'] or git('status','--porcelain'):
-        raise ValueError('Local and remote main must match a clean checkout')
+    if (git('branch','--show-current')!=args.branch or git('status','--porcelain') or
+            head!=api(root+'/git/ref/heads/'+args.branch)['object']['sha']):
+        raise ValueError('Expected a clean matching local and remote branch')
     jobs=api(root+'/actions/workflows/omni.yml/runs?per_page=30')['workflow_runs']
     if any(r['head_sha']==head or r['status']!='completed' for r in jobs):
         print('Run already submitted or in progress')
         return
     if args.dispatch:
-        api(root+'/actions/workflows/omni.yml/dispatches',dict(ref='main'))
+        api(root+'/actions/workflows/omni.yml/dispatches',dict(ref=args.branch))
         print('Submitted',head)
 
 if __name__=='__main__':

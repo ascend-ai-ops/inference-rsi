@@ -1,0 +1,102 @@
+"""Deterministic protocol checks. No hardware claims or performance rewards."""
+import json
+from pathlib import Path
+from copy import deepcopy
+
+from loop import check
+from .pipeline import fingerprint, run, verify
+
+SCENES = {'new': ('image', 'image'), 'replay': ('image', 'image'),
+          'mixed': ('long', 'image', 'short'), 'text': ('text', 'text')}
+
+
+def stream(identity, role, arrival, delay, answer='ok', completion=False):
+    start = arrival * 1_000_000
+    first = start + delay * 1_000_000
+
+    def event(t, **obj):
+        return [t, 'data: '+json.dumps(obj, separators=(',', ':'))]
+
+    if completion:
+        events = [event(first, choices=[dict(index=0, text=answer, finish_reason=None)]),
+                  event(first+9_000_000, choices=[dict(index=0, text='', finish_reason='stop')],
+                        usage=dict(completion_tokens=2))]
+    else:
+        events = [
+                    event(start+1, choices=[dict(index=0, delta={'role':'assistant'}, finish_reason=None)]),
+                    event(first, choices=[dict(index=0, delta={'content':answer}, finish_reason=None)]),
+                    event(first+8_000_000, choices=[dict(index=0, delta={}, finish_reason='stop')]),
+                    event(first+9_000_000, choices=[], usage=dict(prompt_tokens=16, completion_tokens=2, total_tokens=18)),
+                 ]
+    events.append([first+10_000_000, 'data: [DONE]'])
+    return dict(id=identity, role=role, input=fingerprint([role, identity[1:]]),
+                start_ns=start, events=events)
+
+
+def fixture(engine='vllm'):
+    docs = []
+    for scene, roles in SCENES.items():
+        service = dict(engine=engine, model='fixture', baseline='original', candidate='proposal',
+                       environment='synthetic-v1', workload=fingerprint([scene, roles]),
+                       scenario=scene, concurrency=len(roles), platform='kp',
+                       device='910B2', devices=1, cores=8)
+        pairs = []
+        for n, order in enumerate(('AB','BA','AB','BA')):
+            pair = dict(round=n, order=order)
+            for i, label in enumerate(order):
+                start = (n*2+i)*1000
+                side = 'baseline' if label == 'A' else 'candidate'
+                pair[side] = [stream(f'{label}-{scene}-{n}-{j}', role, start+2*j,
+                                     100 if label == 'A' else 85, completion=engine == 'sglang')
+                              for j, role in enumerate(roles)]
+            pairs.append(pair)
+        docs.append(dict(schema='ops-sse-v1', service=service, pairs=pairs, nodes=[
+            dict(node='node-a', platform='kp', device='910B2', free_cores=16, free_devices=1)]))
+    return dict(schema='ops-suite-v1', source='synthetic',
+                required_scenarios=list(SCENES), documents=docs)
+
+
+def smoke():
+    policy = json.loads(Path(__file__).with_name('example_slo.json').read_text())
+    bundle = fixture()
+    receipt = run(bundle, policy)
+    check(receipt['review']['state'] == 'manual_review', 'positive control blocked')
+    verify(bundle, policy, json.loads(json.dumps(receipt)))
+    completion = run(fixture('sglang'), policy)
+    check(completion['review']['state'] == 'manual_review' and
+          completion['review']['scenarios'] == receipt['review']['scenarios'],
+          'chat and completion results differ')
+    checks = {'complete': 'manual_review', 'completion_parity': 'matched'}
+
+    def must_hold(name, case):
+        report = run(case, policy)['review']
+        check(report['state'] == 'hold' and report['reasons'], 'unsafe control '+name)
+        checks[name] = 'hold'
+
+    regression = deepcopy(bundle)
+    mixed = regression['documents'][2]['pairs'][0]['candidate']
+    for ev in mixed[2]['events'][1:]:
+        ev[0] += 170_000_000
+    must_hold('mixed_short_regression', regression)
+    mismatch = deepcopy(bundle)
+    events = mismatch['documents'][0]['pairs'][1]['candidate'][0]['events']
+    events[1][1] = events[1][1].replace('"ok"', '"different"')
+    must_hold('output_mismatch', mismatch)
+    unavailable = deepcopy(bundle)
+    for d in unavailable['documents']:
+        d['nodes'][0]['free_devices'] = 0
+    must_hold('no_capacity', unavailable)
+    missing = deepcopy(bundle)
+    missing['documents'].pop(2)
+    must_hold('missing_mixed', missing)
+    bad = deepcopy(bundle)
+    bad['documents'][0]['pairs'][0]['baseline'][0]['events'].pop()
+    try:
+        run(bad, policy)
+    except ValueError:
+        checks['truncated_stream'] = 'rejected'
+    else:
+        raise ValueError('truncated stream accepted')
+    return dict(schema='ops-smoke-v1', source='synthetic', checks=checks,
+                receipt_sha256=fingerprint(receipt), completion_sha256=fingerprint(completion),
+                auto_promote=False)

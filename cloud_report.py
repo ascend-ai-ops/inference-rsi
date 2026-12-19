@@ -5,6 +5,7 @@ from pathlib import Path
 import platform
 import subprocess
 from omni import confirm
+from ops.scenarios import smoke
 from cycle import RUN, read, write
 
 def main():
@@ -17,9 +18,17 @@ def main():
     doc=dict(arch=platform.machine(),cpu=name,commit=os.environ.get('GITHUB_SHA'),
              scope=result['scope'],validation={k:v for k,v in validation.items() if k!='raw'},candidate=selected,accepted=result['accepted'],
              holdout=result['holdout'][selected],files=result['files'],decision=result['decision'])
+    doc['ops']=smoke()
     write(RUN/'cloud.json',doc)
     print('CPU_ONLY '+json.dumps(doc,ensure_ascii=False))
     with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+        print('## Service review • synthetic SSE',doc['arch'],file=f)
+        print('\nCommit',doc['commit'],'\n',file=f)
+        for case, outcome in doc['ops']['checks'].items():
+            print(f'- {case} → {outcome}',file=f)
+        for key in ('receipt_sha256','completion_sha256'):
+            print(f"\n{key} `{doc['ops'][key]}`",file=f)
+        print('\nNo deployment or service reward.\n',file=f)
         print('## CPU lookup microbenchmark',name,'\n',file=f)
         print('Candidate',selected,'—',result['decision'],'\n',file=f)
         print('|Input|Median reduction|Faster pairs|\n|---|---:|---:|',file=f)

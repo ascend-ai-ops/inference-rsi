@@ -1,0 +1,66 @@
+"""Engine-neutral input for paired waves collected under a single fixed setup."""
+from loop import check
+from .service import compare
+
+
+def evaluate(doc, policy):
+    check(doc['schema'] == 'ops-waves-v1', 'unsupported format')
+    service = doc['service']
+    for key in ('engine', 'model', 'platform', 'device', 'workload', 'environment',
+                'baseline', 'candidate'):
+        check(isinstance(service[key], str) and service[key].strip(), 'missing '+key)
+    check(service['baseline'] != service['candidate'], 'identical revisions')
+    check(service['scenario'] in ('new', 'replay', 'mixed', 'text'), 'unknown scenario')
+    for key in ('concurrency', 'cores', 'devices'):
+        check(type(service[key]) is int and service[key] > 0, 'invalid '+key)
+    base, candidate, orders = [], [], []
+    previous_end = 0
+    seen = set()
+    for n, pair in enumerate(doc['pairs']):
+        check(type(pair['round']) is int and pair['round'] == n and pair['order'] in ('AB', 'BA'), 'invalid pair order')
+        orders.append(pair['order'])
+        for name, target in [('baseline', base), ('candidate', candidate)]:
+            wave = pair[name]
+            check(len(wave) == service['concurrency'], 'incomplete wave')
+            roles = {r['role'] for r in wave}
+            text = {'short', 'long', 'text'}
+            if service['scenario'] == 'mixed':
+                check('image' in roles and roles & text and roles <= text | {'image'},
+                      'expected mixed modalities')
+            elif service['scenario'] == 'text':
+                check(roles <= text, 'expected text only')
+            else:
+                check(roles == {'image'}, 'expected images only')
+            check(max(r['start_ns'] for r in wave) < min(r['end_ns'] for r in wave),
+                  'declared concurrency never reached')
+            target.append(wave)
+        sequence = (pair['baseline'], pair['candidate'])
+        for wave in sequence if pair['order'] == 'AB' else reversed(sequence):
+            for row in wave:
+                check(row['id'] not in seen, 'reused request id')
+                seen.add(row['id'])
+                check(row['start_ns'] >= previous_end, 'timestamps contradict AB/BA order')
+            previous_end = max(r['end_ns'] for r in wave)
+    result = compare(base, candidate, policy, service['devices'])
+    if not orders or orders.count('AB') != orders.count('BA'):
+        result['warnings'].append('unbalanced_order')
+        if result['state'] in ('inspect', 'retest'):
+            result['state'] = 'insufficient'
+    return dict(service=service, policy=policy, **result)
+
+
+def fit(service, nodes):
+    """Bound replica count by reserved cores and identical cards in one domain."""
+    plans = []
+    seen = set()
+    for node in nodes:
+        name = node['node']
+        check(isinstance(name, str) and name and name not in seen, 'invalid or duplicate node')
+        seen.add(name)
+        for k in ('free_cores', 'free_devices'):
+            check(type(node[k]) is int and node[k] >= 0, 'invalid resource count')
+        matched = all(service[k] == node[k] for k in ('device', 'platform'))
+        replicas = min(node['free_cores']//service['cores'],
+                       node['free_devices']//service['devices']) if matched else 0
+        plans.append(dict(node=name, resource_upper_bound=replicas, platform_match=matched))
+    return plans

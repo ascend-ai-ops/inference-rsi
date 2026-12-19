@@ -1,0 +1,25 @@
+{
+  "schema": "ops-waves-v1",
+  "service": {
+    "engine": "synthetic", "model": "fixture", "platform": "kp", "device": "910B2",
+    "cores": 8, "devices": 1, "concurrency": 1, "scenario": "text",
+    "workload": "demo-2-token", "environment": "fixture-v1",
+    "baseline": "v1", "candidate": "v2"
+  },
+  "nodes": [
+    {"node": "a", "platform": "kp", "device": "910B2", "free_cores": 12, "free_devices": 2},
+    {"node": "b", "platform": "x86", "device": "910B2C", "free_cores": 16, "free_devices": 2}
+  ],
+  "pairs": [
+    {
+      "round": 0, "order": "AB",
+      "baseline": [{"id":"a0","role":"text","input":"in1","output":"out1","finish":"stop","tokens":2,"start_ns":0,"first_ns":150000000,"end_ns":162000000}],
+      "candidate": [{"id":"b0","role":"text","input":"in1","output":"out1","finish":"stop","tokens":2,"start_ns":200000000,"first_ns":330000000,"end_ns":342000000}]
+    },
+    {
+      "round": 1, "order": "BA",
+      "candidate": [{"id":"b1","role":"text","input":"in2","output":"out2","finish":"stop","tokens":2,"start_ns":400000000,"first_ns":540000000,"end_ns":552000000}],
+      "baseline": [{"id":"a1","role":"text","input":"in2","output":"out2","finish":"stop","tokens":2,"start_ns":600000000,"first_ns":760000000,"end_ns":772000000}]
+    }
+  ]
+}

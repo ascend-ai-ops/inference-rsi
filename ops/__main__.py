@@ -1,0 +1,66 @@
+"""Run from the inference-rsi root with python3 -m ops."""
+import argparse
+import json
+from pathlib import Path
+import sys
+
+import cycle
+import loop
+import report
+from . import contract, pipeline, scenarios, summary
+
+
+def main():
+    parser = argparse.ArgumentParser(description='本地推理服务评估与 RSI 证据回放')
+    commands = parser.add_subparsers(dest='action', required=True)
+    evaluate = commands.add_parser('evaluate', help='离线评估规范化的同机对照')
+    evaluate.add_argument('file', type=Path)
+    evaluate.add_argument('--policy', type=Path, default=summary.POLICY)
+    demo = commands.add_parser('demo', help='离线联调流式协议、资源与复核')
+    demo.add_argument('--fixture', action='store_true', help='输出合成输入用于复算')
+    suite = commands.add_parser('suite', help='跨场景复核，输出或重算判定记录')
+    suite.add_argument('file', type=Path)
+    suite.add_argument('--policy', type=Path, default=summary.POLICY)
+    suite.add_argument('--verify', type=Path, help='核对已保存的复核结果')
+    replay = commands.add_parser('replay', help='从本地宿主档案复算服务指标')
+    replay.add_argument('--follow', action='store_true', help='随现有 RSI 状态页刷新，无额外定时任务')
+    commands.add_parser('unfollow', help='停止随 RSI 刷新，保留快照')
+    args = parser.parse_args()
+    if args.action == 'demo':
+        result = scenarios.fixture() if args.fixture else scenarios.smoke()
+    elif args.action == 'suite':
+        bundle, policy = (pipeline.read(p) for p in (args.file, args.policy))
+        result = (pipeline.verify(bundle, policy, pipeline.read(args.verify))
+                  if args.verify else pipeline.run(bundle, policy))
+    elif args.action == 'evaluate':
+        doc = pipeline.normalize(pipeline.read(args.file))
+        result = contract.evaluate(doc, pipeline.read(args.policy))
+        if 'nodes' in doc:
+            result['placement'] = contract.fit(result['service'], doc['nodes'])
+    if args.action in ('evaluate', 'demo', 'suite'):
+        print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
+        return
+    with cycle.locked() as acquired:
+        loop.check(acquired, 'RSI 正在运行，本次未写入')
+        follow = cycle.RUN/'ops/follow'
+        if args.action == 'unfollow':
+            follow.unlink(missing_ok=True)
+            report.refresh()
+            print('已停止联动，保留原始证据和快照。')
+            return
+        loop.check(not (loop.ROOT/'PAUSE').exists(), 'RSI 已暂停')
+        output = summary.refresh()
+        if args.follow:
+            summary.atomic(follow, 'ops-replay-v1\n')
+        report.refresh(update_ops=False)
+        print(cycle.RUN/'OPS.md')
+        print(output)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (KeyError, TypeError, UnicodeError, RecursionError):
+        sys.exit('输入格式或字段无效。')
+    except (OSError, ValueError, ArithmeticError, IndexError, AttributeError) as exc:
+        sys.exit(f'评估未完成，检查数据和配置。{type(exc).__name__} {exc}')
