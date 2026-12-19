@@ -111,6 +111,28 @@ def _mixed_inputs():
         return None
     return raw,stages
 
+def segmented_text(folder):
+    from omni.segments_trial import PIN, read_frozen, measure as replay, score, evidence
+    unknown=event('segmented-text',0,0,'冻结数据、真实分支或独立复核不足',verdict='undetermined')
+    doc=load(folder/'result.json')
+    if doc.get('freeze_hash')!=PIN:
+        return unknown
+    try:
+        frozen=read_frozen(folder/'segments_freeze.json')
+        decisions=replay(loop.ROOT,frozen)
+        if decisions!=doc['decisions']:
+            return unknown
+        checked=score(frozen,decisions)
+    except (OSError,ValueError,KeyError,TypeError):
+        return unknown
+    def summary(name):
+        group=checked[name]
+        return (f"纯文本 {group['before_accepted']}→{group['after_accepted']}/{group['eligible']}，"
+                f"误放 {len(group['violations'])} 例")
+    reason='分段规则，原回归'+summary('regression')+'。独立留出'+summary('holdout')
+    return event('segmented-text',0,1,reason,**checked,review=evidence(folder),
+                 basis='冻结先于候选实现，回归和留出分开判定。按固定源码实际入口重放并核对原始请求摘要、真实模板实参及参照类别。只有两组均不漏放严格纯文本且不误放其他样本才支持。未测性能。')
+
 def text_route(folder):
     import asyncio
     from omni.text_route import replay
@@ -476,6 +498,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='segmented-text':
+        return [segmented_text(folder)]
     if name=='text-route':
         return [text_route(folder)]
     if name=='split-admission':

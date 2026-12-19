@@ -10,8 +10,9 @@ import loop
 import report
 
 # Local reviewed code only. A changed hypothesis needs its own test and evidence.
-LINKS={'text-route':'arrival','split-admission':'arrival','capacity':'arrival','parallel-parts':'arm64/3-vs-4','parallel-lut':'arm64/3-vs-4','entry-binding':'arrival','trace-binding':'arrival','call-bounds':'arrival','thread-clock':'arrival','image-call':'arrival','wave-images':'arrival','first-image':'arrival','handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
+LINKS={'segmented-text':'arrival','text-route':'arrival','split-admission':'arrival','capacity':'arrival','parallel-parts':'arm64/3-vs-4','parallel-lut':'arm64/3-vs-4','entry-binding':'arrival','trace-binding':'arrival','call-bounds':'arrival','thread-clock':'arrival','image-call':'arrival','wave-images':'arrival','first-image':'arrival','handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
 TRIALS=[
+    ('segmented-text','严格纯文字分段能补齐旧回归并在独立留出上零误放吗？','segments_trial',('segmented_text.py','segments_protocol.py','segments_holdout.py','segments_check.py','text_route.py','text_route_check.py','route_evidence.py')),
     ('text-route','仅凭调度器可见字段能否保守识别纯文本，避免媒体任务进入专用队列？','text_route',('text_route_check.py',)),
     ('split-admission','第五图先到时，准入前分流能使文本在首图放行前完成吗？','split_admission',('split_admission_check.py','capacity.py')),
     ('capacity','共享四个准入名额时，独立空闲文本线程仍要等图片完成吗？','capacity',('capacity_check.py',)),
@@ -43,9 +44,13 @@ def pending(trials,root,db,priority=None):
     known={cycle.read(p).get('trial_key') for p in db.glob('*/record.json')}
     for name,hyp,script,deps in trials:
         files=[root/'omni'/f for f in (script+'.py',*deps)]
-        if name=='text-route':
+        if name in ('text-route','segmented-text'):
             from omni.text_route import FILES, location
             inputs=[location(root)/k for k in FILES]
+            if name=='segmented-text':
+                from omni.segments_trial import frozen_path
+                from omni.segments_protocol import BASE, FAILURE
+                inputs.extend([frozen_path(root),db/BASE/'result.json',db/FAILURE/'result.json'])
             if not all(p.is_file() for p in inputs):
                 continue
             signature=cycle.key([name,*(loop.digest(p) for p in files+inputs)])
@@ -135,6 +140,10 @@ def proceed(args):
             loop.check(isinstance(data[k],str) and data[k].strip(),'missing result field')
         result.update(decision=data['decision'],next=data['next'],limits=data.get('limits','无卡研究'))
         result['feedback']=feedback.measure(folder,result)
+        if job['name']=='segmented-text':
+            row=result['feedback'][0]
+            link=f"[分段分类](../archive/{folder.name}/segments.md)" if (folder/'segments.md').exists() else ''
+            result['decision']=(f"{row['reason']}。奖励 {row['reward']}，惩罚 {row['punish']}，证据分 {row['evidence']}。{link}")
         if job['name']=='text-route':
             row=result['feedback'][0]
             link=f"[分类与反例](../archive/{folder.name}/text_route.md)" if (folder/'text_route.md').exists() else ''
