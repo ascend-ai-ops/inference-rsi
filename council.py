@@ -83,6 +83,9 @@ def audit(data):
     payload=dict(question=cycle.read(source/'proposal.json')['answer'],
                  criteria=cycle.read(source/'review.json')['answer'],summary=row,
                  scope=cycle.read(source/'record.json')['limits'])
+    if row['topic']=='text-route' and row.get('verdict') in ('supported','refuted'):
+        from omni.route_evidence import evidence
+        payload['route_review']=evidence(loop.ROOT,source)
     if row['topic'].endswith('/entry64-vs-32'):
         payload['summary']=dict(row)
         summary=payload['summary']
@@ -106,6 +109,9 @@ def audit(data):
     audit=cycle.read(path)
     a=audit['answer']
     (HOME/'AUDIT.md').write_text('\n'.join(['# 结果审核','',row['run'],audit['reported'] or audit['requested'],'',a['verdict'],a['evidence'],a['confound'],a['required_check']]))
+    if 'route_review' in payload:
+        with (HOME/'AUDIT.md').open('a') as f:
+            f.write(f"\n\n[源码与样本形状]({folder.name}/input.json) · [逐例路由](../../archive/{row['run']}/text_route.md)\n")
     if (source/'pairs.json').is_file():
         with (HOME/'AUDIT.md').open('a') as f:
             f.write(f"\n\n[逐对计时和输入输出摘要](../../archive/{row['run']}/pairs.json) · [独立复算](../../archive/{row['run']}/record.json)\n")

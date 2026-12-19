@@ -111,6 +111,37 @@ def _mixed_inputs():
         return None
     return raw,stages
 
+def text_route(folder):
+    import asyncio
+    from omni.text_route import replay
+    from omni.text_route_check import verify as check
+    doc=load(folder/'result.json')
+    unknown=event('text-route',0,0,'分类参照或固定源码不完整',verdict='undetermined')
+    if 'blocker' in doc:
+        return unknown
+    try:
+        actual=asyncio.run(replay(loop.ROOT))
+        if any(doc.get(k)!=v for k,v in actual.items()):
+            return unknown
+        checked=check(actual['rows'])
+        bounds=actual['boundaries']
+        if (set(bounds)!={'missing','null'} or bounds['missing']['template_arg']!=[]
+                or bounds['null']['template_arg'] is not None):
+            return unknown
+        checked['boundary_checks']=bounds
+        checked['ambiguous_count']=sum(row['ambiguous'] for row in actual['rows'])
+        checked['routed_by_reference']={kind:sum(r['reference']==kind and r['lane']=='text'
+                for r in actual['rows']) for kind in checked['by_reference']}
+        checked['entry_functions']=sorted(actual['functions'])
+    except (OSError,ValueError,TypeError,KeyError):
+        return unknown
+    if checked['verdict']=='undetermined':
+        return unknown
+    reason=(f"合成样本中明确纯文本获准 {checked['accepted']}/{checked['eligible']}，"
+            f"误放 {len(checked['violations'])} 例")
+    return event('text-route',0,1,reason,**checked,fingerprint=actual['fingerprint'],
+                 basis='固定9份本地源码，逐一复算调度前请求字段与分支，截获真实模板的消息参数分别核验缺失和空值。提取真实入口execute和预处理preprocess_request、has_inline_media、normalize_message_contents，包含真实客户端构造的默认消息。在模板、分词、上传和内联媒体读取前截断，JSON字典列表和字符串不可能为原生数组。inline只证明进入有序内容分支。歧义检查覆盖无有效内容、额外参数和归一化忽略的字段。样本共用标识。仅为分支覆盖，未执行完整模型或推断实际流量。')
+
 def split_admission(folder):
     from hashlib import sha256
     from omni.capacity import FILES, PIN
@@ -445,6 +476,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='text-route':
+        return [text_route(folder)]
     if name=='split-admission':
         return [split_admission(folder)]
     if name=='capacity':

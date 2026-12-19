@@ -10,8 +10,9 @@ import loop
 import report
 
 # Local reviewed code only. A changed hypothesis needs its own test and evidence.
-LINKS={'split-admission':'arrival','capacity':'arrival','parallel-parts':'arm64/3-vs-4','parallel-lut':'arm64/3-vs-4','entry-binding':'arrival','trace-binding':'arrival','call-bounds':'arrival','thread-clock':'arrival','image-call':'arrival','wave-images':'arrival','first-image':'arrival','handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
+LINKS={'text-route':'arrival','split-admission':'arrival','capacity':'arrival','parallel-parts':'arm64/3-vs-4','parallel-lut':'arm64/3-vs-4','entry-binding':'arrival','trace-binding':'arrival','call-bounds':'arrival','thread-clock':'arrival','image-call':'arrival','wave-images':'arrival','first-image':'arrival','handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
 TRIALS=[
+    ('text-route','仅凭调度器可见字段能否保守识别纯文本，避免媒体任务进入专用队列？','text_route',('text_route_check.py',)),
     ('split-admission','第五图先到时，准入前分流能使文本在首图放行前完成吗？','split_admission',('split_admission_check.py','capacity.py')),
     ('capacity','共享四个准入名额时，独立空闲文本线程仍要等图片完成吗？','capacity',('capacity_check.py',)),
     ('parallel-parts','七图块与宽图时延增量是否均有一半以上来自最慢线程与典型线程差距扩大？','parallel_parts',('parallel_parts_check.py','parallel_lut_check.py')),
@@ -42,7 +43,13 @@ def pending(trials,root,db,priority=None):
     known={cycle.read(p).get('trial_key') for p in db.glob('*/record.json')}
     for name,hyp,script,deps in trials:
         files=[root/'omni'/f for f in (script+'.py',*deps)]
-        if name in ('capacity','split-admission'):
+        if name=='text-route':
+            from omni.text_route import FILES, location
+            inputs=[location(root)/k for k in FILES]
+            if not all(p.is_file() for p in inputs):
+                continue
+            signature=cycle.key([name,*(loop.digest(p) for p in files+inputs)])
+        elif name in ('capacity','split-admission'):
             from omni.capacity import FILES, source_dir
             inputs=[source_dir(root)/k for k in FILES]
             if not all(p.is_file() for p in inputs):
@@ -128,6 +135,10 @@ def proceed(args):
             loop.check(isinstance(data[k],str) and data[k].strip(),'missing result field')
         result.update(decision=data['decision'],next=data['next'],limits=data.get('limits','无卡研究'))
         result['feedback']=feedback.measure(folder,result)
+        if job['name']=='text-route':
+            row=result['feedback'][0]
+            link=f"[分类与反例](../archive/{folder.name}/text_route.md)" if (folder/'text_route.md').exists() else ''
+            result['decision']=(f"{row['reason']}。奖励 {row['reward']}，惩罚 {row['punish']}，证据分 {row['evidence']}。{link}")
         if job['name']=='split-admission':
             row=result['feedback'][0]
             link=f"[分流事件](../archive/{folder.name}/split_admission.md)" if (folder/'split_admission.md').exists() else ''
