@@ -83,12 +83,36 @@ def compare_unroll(doc):
                  gain_pct=medians,mad_pct=spread,wins=wins)
 
 def compare_eight(doc):
+    return _against_four(doc,8,84021)
+
+def compare_three(doc):
+    tails=doc['tails']
+    loop.check([x['n'] for x in tails]==[*range(13),255,256,257,258]
+               and all(x['verified']==['baseline','unroll3'] for x in tails),'tail verification failed')
+    result=_against_four(doc,3,34021)
+    # The hypothesis and the existing stability/credit threshold are distinct.
+    result['hypothesis_supported'] &= all(n>25 for n in result['wins'].values())
+    result['tail_checks']=len(tails)
+    result['block_stats']={}
+    for k in result['wins']:
+        stats=[]
+        for block in doc['blocks']:
+            pairs=block['raw'][k]['pairs']['unroll3']
+            vals=[100*(1-p['b']/p['a']) for p in pairs]
+            m=median(vals)
+            stats.append(dict(gain_pct=round(m,3),mad_pct=round(median(abs(v-m) for v in vals),3),
+                              wins=sum(v>0 for v in vals)))
+        result['block_stats'][k]=stats
+    return result
+
+def _against_four(doc,width,seed):
     """Recompute all gains from paired times. Keep the existing 80% and 3 MAD gates."""
     loop.check(doc['arch'] in ('arm64','aarch64') and doc['threads']==1
                and doc['affinity']=='default','unexpected test environment')
-    loop.check((doc['baseline'],doc['candidate'])==('unroll4','unroll8'),'wrong comparison')
+    candidate=f'unroll{width}'
+    loop.check((doc['baseline'],doc['candidate'])==('unroll4',candidate),'wrong comparison')
     blocks=doc['blocks']
-    loop.check([b['seed'] for b in blocks]==list(range(84021,84026)),'unpaired seeds')
+    loop.check([b['seed'] for b in blocks]==list(range(seed,seed+5)),'unpaired seeds')
     shapes={'224':[224**2], '448':[448**2], '7tiles':[546*364]+[448**2]*6,
             '672':[672**2], 'wide':[1600*400]}
     gains,spread,wins,control_ns,trial_ns={},{},{},{},{}
@@ -98,8 +122,8 @@ def compare_eight(doc):
             group=block['raw'][shape]
             tiles=group['tiles']
             loop.check([t['n'] for t in tiles]==[3*n for n in pixels],'wrong tile sizes')
-            loop.check(all(t['verified']==['baseline','unroll8'] for t in tiles),'unverified output')
-            part=group['pairs']['unroll8']
+            loop.check(all(t['verified']==['baseline',candidate] for t in tiles),'unverified output')
+            part=group['pairs'][candidate]
             assess(part)
             pairs.extend(part)
         loop.check(len(pairs)==50,'requires 50 pairs per load')
@@ -112,11 +136,11 @@ def compare_eight(doc):
     bad=any(wins[k]<=10 and gains[k]<-3*spread[k] for k in shapes)
     good=all(wins[k]>=40 and gains[k]>3*spread[k] for k in shapes)
     label='出现稳定回退' if bad else '全部负载通过' if good else '未确认全部负载的稳定优势'
-    return event(doc['arch']+'/8-vs-4',-3 if bad else 2 if good else 0,1,label,
+    return event(doc['arch']+f'/{width}-vs-4',-3 if bad else 2 if good else 0,1,label,
                  gain_pct={k:round(v,3) for k,v in gains.items()},
                  mad_pct={k:round(v,3) for k,v in spread.items()},wins=wins,
                  hypothesis_supported=all(v>0 for v in gains.values()),
-                 reference='unroll4',candidate='unroll8',pairs_per_load=50,
+                 reference='unroll4',candidate=candidate,pairs_per_load=50,
                  output_verified=True,blocks=len(blocks),os=doc['os'],threads=1,
                  affinity=doc['affinity'],median_a_ns=control_ns,median_b_ns=trial_ns)
 
@@ -172,6 +196,8 @@ def measure(folder,r):
         return [event(name,-1,0,'执行异常，先修复')]
     if name=='fifo-order':
         return [fifo_order(load(folder/'fifo.json'))]
+    if name=='3-vs-4':
+        return [compare_three(load(folder/'pairs.json'))]
     if name=='8-vs-4':
         return [compare_eight(load(folder/'pairs.json'))]
     if name=='4-vs-2':

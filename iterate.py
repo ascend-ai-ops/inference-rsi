@@ -10,8 +10,9 @@ import loop
 import report
 
 # Local reviewed code only. A changed hypothesis needs its own test and evidence.
-LINKS={'fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
+LINKS={'3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
 TRIALS=[
+    ('3-vs-4','三路查表展开在五种负载上均优于四路吗？','three_compare',('local_search.py',)),
     ('fifo-order','固定服务时间和间隔集合，短间隔聚集是否增加模拟 FIFO 等待 P95？','fifo_order',()),
     ('8-vs-4','八路查表展开在五种负载上均优于四路吗？','eight_compare',('local_search.py',)),
     ('jitter','等均值 ±60 ms 抖动是否增大 A 的平均等待下界，同时 E 均值不变？','jitter',()),
@@ -97,6 +98,11 @@ def proceed(args):
             row=result['feedback'][0]
             a,b=(row['groups'][k]['p95_ns']/1e6 for k in ('alternating','clustered'))
             result['decision']=f'模拟单队列等待 P95，交替 {a:g} ms，聚集 {b:g} ms。仅计诊断证据，奖励 0，惩罚 0。'
+        if job['name']=='3-vs-4':
+            row=result['feedback'][0]
+            verdict='支持' if row['hypothesis_supported'] else '不支持'
+            result['decision']=(f"三路相对四路，{verdict}全负载提速。{row['reason']}。"
+                                f"奖励 {row['reward']}，惩罚 {row['punish']}。")
         if job['name']=='8-vs-4':
             row=result['feedback'][0]
             result['decision']=f"八路相对四路，{row['reason']}。奖励 {row['reward']}，惩罚 {row['punish']}。"
