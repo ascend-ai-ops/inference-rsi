@@ -111,6 +111,30 @@ def _mixed_inputs():
         return None
     return raw,stages
 
+def capacity(folder):
+    from hashlib import sha256
+    from omni.capacity import FILES, PIN
+    from omni.capacity_check import verify as check
+    doc=load(folder/'result.json')
+    unknown=event('capacity',0,0,'源码或调度事件未核实，证据不足',verdict='undetermined')
+    try:
+        source=doc['source']
+        digests=source['hashes']
+        if set(digests)!=set(FILES) or source['limit']!=4 or source['version']!='0.2.0':
+            return unknown
+        actual=sha256(b''.join(k.encode()+bytes(1)+bytes.fromhex(digests[k]) for k in FILES)).hexdigest()
+        if actual!=PIN or source['fingerprint']!=PIN:
+            return unknown
+        checked=check(doc['trace'])
+    except (KeyError,TypeError,ValueError):
+        return unknown
+    if checked['verdict']=='undetermined':
+        return unknown
+    reason=('四图占满准入名额，独立文本执行器空闲时仍待一图完成'
+            if checked['verdict']=='supported' else '独立执行器下短文本在图片释放前已开始')
+    return event('capacity',0,1,reason,**checked,version=source['version'],fingerprint=actual,
+                 basis='实跑固定指纹的 ThreadedSimpleScheduler，静态核对 MiniCPM-o 工厂配置为4。顺序为共享5线程、图片4加文本1线程。每组四图启动且未释放时在文本池实际完成探针，随后提交文本。blocked 表示观察到容量条件等待，锁内核实四图未完成、文本仍排队。early 为首图放行前文本已开始。positive 为仅放行首图，待其结束后容量唤醒、取件、文本启动并完成，再放行其余图片。超时不给证据分，不推断服务性能。')
+
 def parallel_parts(folder):
     from omni.parallel_parts import SOURCE, read_trace
     from omni.parallel_parts_check import verify as check_parts
@@ -397,6 +421,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='capacity':
+        return [capacity(folder)]
     if name=='parallel-parts':
         return [parallel_parts(folder)]
     if name=='parallel-lut':
