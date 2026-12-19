@@ -18,6 +18,10 @@ _PLANS = {
         '两版按同一清单重放后，每个配对的请求是否一致？',
         '请求清单，固定并发和到达顺序。',
         '任一配对的角色或输入摘要不同，停止比较输出和时延。'),
+    'cache': (
+        '逐请求核对后，图像缓存状态和前缀复用是否符合已登记的场景？',
+        '缓存初态，保持请求、模型和到达时间表一致。',
+        '缺少独立计数、图像与请求绑定失败、命中条件不同或留出图像复用时，暂停收益与回退归因。'),
     'arrival_schedule': (
         '固定请求组合后，两臂与独立复测窗口的相对到达时刻是否一致？',
         '请求到达时间表，保持轮次、角色顺序与并发不变。',
@@ -60,6 +64,8 @@ def _topic(review):
         prefix, _, detail = reason.partition(':')
         if prefix in ('new', 'replay', 'mixed', 'text'):
             codes.add(detail.partition(':')[0])
+            if detail.startswith('warning:cache_'):
+                codes.add('cache')
             if detail == 'warning:arrival_mismatch':
                 codes.add('arrival_mismatch')
             if detail == 'warning:unbalanced_order':
@@ -77,6 +83,8 @@ def _topic(review):
         return 'input'
     if 'arrival_mismatch' in codes:
         return 'arrival_schedule'
+    if 'cache' in codes:
+        return 'cache'
     if 'unmatched' in codes:
         return 'input'
     if 'output_mismatch' in codes:

@@ -18,20 +18,32 @@ def stream(identity, role, arrival, delay, answer='ok', completion=False):
     def event(t, **obj):
         return [t, 'data: '+json.dumps(obj, separators=(',', ':'))]
 
+    usage = dict(prompt_tokens=16, completion_tokens=2, total_tokens=18,
+                 prompt_tokens_details=dict(cached_tokens=0))
     if completion:
         events = [event(first, choices=[dict(index=0, text=answer, finish_reason=None)]),
                   event(first+9_000_000, choices=[dict(index=0, text='', finish_reason='stop')],
-                        usage=dict(completion_tokens=2))]
+                        usage=usage)]
     else:
         events = [
             event(start+1, choices=[dict(index=0, delta={'role':'assistant'}, finish_reason=None)]),
             event(first, choices=[dict(index=0, delta={'content':answer}, finish_reason=None)]),
             event(first+8_000_000, choices=[dict(index=0, delta={}, finish_reason='stop')]),
-            event(first+9_000_000, choices=[], usage=dict(prompt_tokens=16, completion_tokens=2, total_tokens=18)),
+            event(first+9_000_000, choices=[], usage=usage),
         ]
     events.append([first+10_000_000, 'data: [DONE]'])
     return dict(id=identity, role=role, input=fingerprint([role, identity[1:]]),
                 start_ns=start, events=events)
+
+
+def simulated_image_trace(doc):
+    """For synthetic fixtures only. Engine cache events are required in real captures."""
+    service = doc['service']
+    return [dict(id=row['id'], revision=service[side], input=row['input'],
+                 image_sha256=fingerprint(['image', row['input'].lower()]),
+                 lookups=2, hits=2 if service['scenario'] == 'replay' else 0)
+            for pair in doc['pairs'] for side in ('baseline', 'candidate')
+            for row in pair[side] if row['role'] == 'image']
 
 
 def fixture(engine='vllm', holdout=False):
@@ -54,6 +66,8 @@ def fixture(engine='vllm', holdout=False):
             pairs.append(pair)
         docs.append(dict(schema='ops-sse-v1', service=service, pairs=pairs, nodes=[
             dict(node='node-a', platform='kp', device='910B2', free_cores=16, free_devices=1)]))
+        if scene != 'text':
+            docs[-1]['image_cache'] = simulated_image_trace(docs[-1])
     return dict(schema='ops-suite-v1', source='synthetic',
                 required_scenarios=list(SCENES), documents=docs)
 
@@ -125,6 +139,22 @@ def smoke():
     check(shifted['state'] == 'hold' and shifted['reasons'] == ['arrival_mismatch:mixed']
           and shifted['suggestion']['topic'] == 'arrival_schedule', 'changed holdout schedule')
     checks['holdout_arrival_skew'] = shifted['state']
+    absent = deepcopy(held)
+    absent['documents'][1].pop('image_cache')
+    must_hold('replay_without_image_evidence', absent)
+    partial = deepcopy(held)
+    partial['documents'][1]['image_cache'][0]['hits'] = 1
+    must_hold('replay_partial_hit', partial)
+    warm = deepcopy(held)
+    for pair in warm['documents'][1]['pairs']:
+        for arm in ('baseline','candidate'):
+            for row in pair[arm]:
+                line = row['events'][-2]
+                line[1] = line[1].replace('"cached_tokens":0', '"cached_tokens":4')
+    drift = plan(bundle, receipt, policy, warm)
+    check(drift['state'] == 'hold' and drift['reasons'] == ['cache_profile_changed:replay']
+          and drift['suggestion']['topic'] == 'cache', 'unmatched KV profile')
+    checks['holdout_cache_drift'] = drift['state']
     collapsed = deepcopy(held)
     for pair in collapsed['documents'][0]['pairs']:
         for arm in ('baseline','candidate'):
@@ -147,6 +177,6 @@ def smoke():
     checks.update(holdout_reuse=replay['state'], independent_window=success['state'],
                   shadow_regression=alarm['state'])
     return dict(schema='ops-smoke-v1', source='synthetic', checks=checks,
-                rehearsal_sha256=fingerprint([replay, success, alarm, shifted]),
+                rehearsal_sha256=fingerprint([replay, success, alarm, shifted, drift]),
                 receipt_sha256=fingerprint(receipt), completion_sha256=fingerprint(completion),
                 auto_promote=False)

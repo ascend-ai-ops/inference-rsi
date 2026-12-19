@@ -57,6 +57,9 @@ class RehearsalTests(unittest.TestCase):
         self.assertEqual(self.rehearse()['reasons'], ['node_changed'])
         for doc in self.later['documents']:
             doc['service']['candidate'] = 'different'
+            if 'image_cache' in doc:
+                # Keep the new window internally valid to isolate cross-window drift.
+                doc['image_cache'] = scenarios.simulated_image_trace(doc)
         self.assertEqual(self.rehearse()['reasons'], ['scope_mismatch'])
 
     def test_freeze_failed_or_output_diverged(self):
@@ -77,6 +80,8 @@ class RehearsalTests(unittest.TestCase):
                 for arm in ('baseline','candidate'):
                     for row in pair[arm]:
                         row['input'] = marker*64
+            doc = window['documents'][1]
+            doc['image_cache'] = scenarios.simulated_image_trace(doc)
         self.frozen = pipeline.run(self.bundle, self.policy)
         self.assertEqual(self.rehearse()['state'], 'manual_review')
 

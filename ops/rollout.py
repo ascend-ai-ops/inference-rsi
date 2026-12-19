@@ -10,13 +10,14 @@ from .next_review import propose, suggestion
 
 def _samples(bundle):
     # Compare actual input digests, independent of request IDs and scenario names.
-    ids = set()
+    ids, images = set(), set()
     profiles = {}
     arrivals = {}
     for raw in bundle['documents']:
         doc = pipeline.normalize(raw)
         service = doc['service']
         pairs = doc['pairs']
+        images.update(r['image_sha256'].lower() for r in doc.get('image_cache', []))
         arrivals[service['scenario']] = arrival_profile(pairs)
         counts = defaultdict(Counter)
         for pair in pairs:
@@ -29,7 +30,7 @@ def _samples(bundle):
         profiles[service['scenario']] = (
             len(pairs), tuple(row['role'] for row in pairs[0]['baseline']),
             {key: sorted(values.values()) for key, values in counts.items()})
-    return ids, profiles, arrivals
+    return ids, profiles, arrivals, images
 
 
 def plan(bundle, receipt, policy, holdout=None):
@@ -56,8 +57,8 @@ def plan(bundle, receipt, policy, holdout=None):
         result['reasons'] = ['scope_mismatch'] + new['reasons']
         return result
 
-    initial, layout, original_times = _samples(bundle)
-    later, profile, later_times = _samples(holdout)
+    initial, layout, original_times, images = _samples(bundle)
+    later, profile, later_times, later_images = _samples(holdout)
     if profile != layout:
         result['reasons'].append('wave_profile_changed')
     if initial & later:
@@ -71,6 +72,16 @@ def plan(bundle, receipt, policy, holdout=None):
             result['reasons'].append('arrival_mismatch:' + scene)
     if result['reasons']:
         result['suggestion'] = suggestion('arrival_schedule')
+        return result
+    if images & later_images:
+        result['reasons'].append('reused_image')
+    for scene, data in new['scenarios'].items():
+        cache = data['cache']
+        if cache.get('profile_sha256') != ref['scenarios'][scene]['cache']['profile_sha256']:
+            reason = 'profile_changed' if 'profile_sha256' in cache else cache['state']
+            result['reasons'].append(f'cache_{reason}:{scene}')
+    if result['reasons']:
+        result['suggestion'] = suggestion('cache')
         return result
     if new['state'] == 'hold':
         result.update(suggestion=propose(observed), reasons=list(new['reasons']))

@@ -18,6 +18,7 @@ class PipelineTests(unittest.TestCase):
             mixed_short_regression='hold', output_mismatch='hold', no_capacity='hold',
             missing_mixed='hold', truncated_stream='rejected', holdout_reuse='hold',
             independent_window='manual_review', shadow_regression='rollback_review',
+            replay_without_image_evidence='hold', replay_partial_hit='hold', holdout_cache_drift='hold',
             arrival_skew='hold', holdout_arrival_skew='hold',
             failed_wave='hold', token_total_mismatch='rejected', holdout_diversity_loss='hold'))
 

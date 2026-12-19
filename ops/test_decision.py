@@ -4,6 +4,7 @@ from pathlib import Path
 import unittest
 
 from ops.decision import evaluate_suite
+from ops.scenarios import fingerprint, simulated_image_trace
 
 
 HERE = Path(__file__).parent
@@ -16,9 +17,12 @@ def fixture(scenario):
     for pair in doc['pairs']:
         for side in ('baseline', 'candidate'):
             row = pair[side][0]
+            row.update(input=fingerprint(row['input']), prefix_cache=dict(prompt_tokens=16, cached_tokens=0))
             row['role'] = 'text' if scenario == 'text' else 'image'
             if scenario == 'mixed':
                 pair[side].append(dict(row, id='short-'+row['id'], role='short'))
+    if scenario != 'text':
+        doc['image_cache'] = simulated_image_trace(doc)
     return doc
 
 

@@ -1,6 +1,7 @@
 """Engine-neutral input for paired waves collected under a single fixed setup."""
 from loop import check
 from .service import compare
+from . import cache
 
 
 def arrival_profile(pairs):
@@ -73,6 +74,11 @@ def evaluate(doc, policy):
         result['state'] = 'unmatched'
     if not orders or orders.count('AB') != orders.count('BA'):
         result['warnings'].append('unbalanced_order')
+        if result['state'] in ('inspect', 'retest'):
+            result['state'] = 'insufficient'
+    result['cache'] = cache.review(doc)
+    if result['cache']['state'] not in ('matched', 'unobserved_text'):
+        result['warnings'].append('cache_' + result['cache']['state'])
         if result['state'] in ('inspect', 'retest'):
             result['state'] = 'insufficient'
     return dict(service=service, policy=policy, **result)

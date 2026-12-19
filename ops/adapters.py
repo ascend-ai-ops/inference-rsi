@@ -10,6 +10,7 @@ import re
 
 from loop import check
 from .service import times
+from .cache import image_records
 
 
 def _object(items):
@@ -53,7 +54,8 @@ def request(row, events):
     check(type(previous) is int and previous >= 0, 'invalid start time')
     output = hashlib.sha256()
     stream_id = first = end = finish = tokens = None
-    prompt_count = None
+    prompt_count = cached_count = None
+    final_prefix = False
     last_count = 0
     for event in events:
         check(end is None, 'event after DONE')
@@ -105,13 +107,26 @@ def request(row, events):
                 implied = usage['total_tokens'] - count
                 check(implied >= 0 and prompt_count in (None, implied), 'inconsistent token total')
                 prompt_count = implied
+            details = usage.get('prompt_tokens_details')
+            if details is not None:
+                check(isinstance(details, dict), 'invalid prompt details')
+                if 'cached_tokens' in details:
+                    cached = details['cached_tokens']
+                    check(type(cached) is int and cached >= 0 and cached_count in (None, cached),
+                          'changing or invalid cached token count')
+                    cached_count = cached
             last_count = count
             if finish:
                 tokens = count
+                final_prefix = details is not None and 'cached_tokens' in details
     check(first is not None and finish and tokens is not None and end is not None,
           'missing text, finish, final usage or DONE')
     result = dict(id=row['id'], role=row['role'], input=digest.lower(), output=output.hexdigest(),
                   finish=finish, tokens=tokens, start_ns=row['start_ns'], first_ns=first, end_ns=end)
+    if cached_count is not None:
+        check(final_prefix and prompt_count is not None and cached_count <= prompt_count,
+              'missing final or invalid cached token count')
+        result['prefix_cache'] = dict(prompt_tokens=prompt_count, cached_tokens=cached_count)
     times(result)
     return result
 
@@ -129,6 +144,8 @@ def convert(doc):
                       'environment', 'baseline', 'candidate', 'scenario', 'cores', 'devices',
                       'concurrency'))
     result = dict(schema='ops-waves-v1', service=service, pairs=[])
+    if 'image_cache' in doc:
+        result['image_cache'] = image_records(doc['image_cache'])
     if 'nodes' in doc:
         check(isinstance(doc['nodes'], list), 'invalid node list')
         fields = ('node', 'platform', 'device', 'free_cores', 'free_devices')
