@@ -95,6 +95,29 @@ def compare_three(doc):
     result['tail_checks']=len(tails)
     return _block_stats(doc,result)
 
+def image_call(folder):
+    from omni.image_call_check import verify as check_calls
+    base=loop.ROOT.parent/'tests/omni_gil/size16'
+    manifest=loop.DB/'1216-omni/source.json'
+    unknown=event('image-call',0,0,'计时来源或混跑任务覆盖不足',verdict='undetermined')
+    try:
+        refs=load(manifest)
+        if any(loop.digest(base/'E'/k)!=refs['E/'+k] for k in ('mixed.raw','mixed.stages','mixed.py','live_switch.py')):
+            return unknown
+        if loop.digest(base/'omni_meter.py')!='eba92ec24a4e5174c1b112371a05cf25a4164b185e1cc9f1a54a982ce14983df':
+            return unknown
+        if loop.digest(base/'code.sha')!='5edc76232a2d04b6b1c71d0cd8a51de8220c9f65ba02c1c037da1adc694ec31e':
+            return unknown
+        raw,stages=((base/'E'/k).read_text() for k in ('mixed.raw','mixed.stages'))
+    except (OSError,KeyError,ValueError):
+        return unknown
+    checked=check_calls(raw,stages,load(folder/'result.json'))
+    if checked is None:
+        return unknown
+    return event('image-call',0,1,'主机预处理按轮分解，未归因到设备',**checked,
+                 basis='逐轮列为预处理P、图像调用C、其余R、匹配数。前三项为四图合计纳秒，均值除4。组总和及相对原版变化除32。调用包含像素取值、结果检查和打开日志文件。',
+                 validated='历史脚本及混跑日志摘要、独立计时清单、单调时钟纳秒、36批不重叠。每组八轮各四次调用、7图块，N和A为CPU，E为device_lut且输出NPU。四调用并发，排除文本，核对存在完整嵌套匹配，不指定逐图对应。')
+
 def wave_images(folder):
     from omni.wave_images_check import verify as check_images
     src=loop.ROOT.parent/'tests/omni_gil/size16/E'
@@ -298,6 +321,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='image-call':
+        return [image_call(folder)]
     if name=='wave-images':
         return [wave_images(folder)]
     if name=='first-image':
