@@ -93,11 +93,28 @@ def compare_three(doc):
     # The hypothesis and the existing stability/credit threshold are distinct.
     result['hypothesis_supported'] &= all(n>25 for n in result['wins'].values())
     result['tail_checks']=len(tails)
+    return _block_stats(doc,result)
+
+def compare_stores(folder):
+    from omni.store_check import verify
+    doc=load(folder/'pairs.json')
+    dump=folder/'lookup.s'
+    loop.check(loop.digest(dump)==doc['compiler']['disassembly_sha256'],'disassembly mismatch')
+    verify(dump.read_text())
+    tails=doc['tails']
+    loop.check([x['n'] for x in tails]==[*range(13),255,256,257,258,259]
+               and all(x['verified']==['baseline','stp4'] for x in tails),'wrong store tails')
+    result=_paired_50(doc,'str4','stp4','stp-vs-str',44021)
+    result.update(tail_checks=len(tails),disassembly_verified=True,store_bytes=16,
+                  stores=['4 STR','2 STP'],loop_alignment=64)
+    return _block_stats(doc,result)
+
+def _block_stats(doc,result):
     result['block_stats']={}
     for k in result['wins']:
         stats=[]
         for block in doc['blocks']:
-            pairs=block['raw'][k]['pairs']['unroll3']
+            pairs=block['raw'][k]['pairs'][result['candidate']]
             vals=[100*(1-p['b']/p['a']) for p in pairs]
             m=median(vals)
             stats.append(dict(gain_pct=round(m,3),mad_pct=round(median(abs(v-m) for v in vals),3),
@@ -106,11 +123,13 @@ def compare_three(doc):
     return result
 
 def _against_four(doc,width,seed):
+    return _paired_50(doc,'unroll4',f'unroll{width}',f'{width}-vs-4',seed)
+
+def _paired_50(doc,reference,candidate,topic,seed):
     """Recompute all gains from paired times. Keep the existing 80% and 3 MAD gates."""
     loop.check(doc['arch'] in ('arm64','aarch64') and doc['threads']==1
                and doc['affinity']=='default','unexpected test environment')
-    candidate=f'unroll{width}'
-    loop.check((doc['baseline'],doc['candidate'])==('unroll4',candidate),'wrong comparison')
+    loop.check((doc['baseline'],doc['candidate'])==(reference,candidate),'wrong comparison')
     blocks=doc['blocks']
     loop.check([b['seed'] for b in blocks]==list(range(seed,seed+5)),'unpaired seeds')
     shapes={'224':[224**2], '448':[448**2], '7tiles':[546*364]+[448**2]*6,
@@ -136,11 +155,11 @@ def _against_four(doc,width,seed):
     bad=any(wins[k]<=10 and gains[k]<-3*spread[k] for k in shapes)
     good=all(wins[k]>=40 and gains[k]>3*spread[k] for k in shapes)
     label='出现稳定回退' if bad else '全部负载通过' if good else '未确认全部负载的稳定优势'
-    return event(doc['arch']+f'/{width}-vs-4',-3 if bad else 2 if good else 0,1,label,
+    return event(doc['arch']+'/'+topic,-3 if bad else 2 if good else 0,1,label,
                  gain_pct={k:round(v,3) for k,v in gains.items()},
                  mad_pct={k:round(v,3) for k,v in spread.items()},wins=wins,
                  hypothesis_supported=all(v>0 for v in gains.values()),
-                 reference='unroll4',candidate=candidate,pairs_per_load=50,
+                 reference=reference,candidate=candidate,pairs_per_load=50,
                  output_verified=True,blocks=len(blocks),os=doc['os'],threads=1,
                  affinity=doc['affinity'],median_a_ns=control_ns,median_b_ns=trial_ns)
 
@@ -196,6 +215,8 @@ def measure(folder,r):
         return [event(name,-1,0,'执行异常，先修复')]
     if name=='fifo-order':
         return [fifo_order(load(folder/'fifo.json'))]
+    if name=='stp-vs-str':
+        return [compare_stores(folder)]
     if name=='3-vs-4':
         return [compare_three(load(folder/'pairs.json'))]
     if name=='8-vs-4':
