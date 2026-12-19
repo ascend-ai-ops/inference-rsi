@@ -10,8 +10,9 @@ import loop
 import report
 
 # Local reviewed code only. A changed hypothesis needs its own test and evidence.
-LINKS={'entry-binding':'arrival','trace-binding':'arrival','call-bounds':'arrival','thread-clock':'arrival','image-call':'arrival','wave-images':'arrival','first-image':'arrival','handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
+LINKS={'parallel-lut':'arm64/3-vs-4','entry-binding':'arrival','trace-binding':'arrival','call-bounds':'arrival','thread-clock':'arrival','image-call':'arrival','wave-images':'arrival','first-image':'arrival','handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
 TRIALS=[
+    ('parallel-lut','普通 ARM64 四线程下，三路查表相对四路能稳定缩短五类负载的四图整批时延吗？','parallel_lut',('parallel_lut_check.py','parallel_gate.c','local_search.py')),
     ('entry-binding','独立入口记录能识别四标记同步置换的整组错配吗？','entry_binding',('entry_binding_check.py','trace_binding.py','runtime/live_switch.py')),
     ('trace-binding','合成四图并发时，诊断插桩能否正确关联调用并拒绝八类错误证据？','trace_binding',('trace_binding_check.py','runtime/live_switch.py')),
     ('call-bounds','假设同步同线程嵌套，E 相对 N 的图像调用内墙钟差额是否必然增加？','call_bounds',('call_bounds_check.py','thread_clock.py','thread_clock_check.py','image_call.py','image_call_check.py','wave_images.py','wave_images_check.py','handoff.py','handoff_check.py')),
@@ -112,6 +113,11 @@ def proceed(args):
             loop.check(isinstance(data[k],str) and data[k].strip(),'missing result field')
         result.update(decision=data['decision'],next=data['next'],limits=data.get('limits','无卡研究'))
         result['feedback']=feedback.measure(folder,result)
+        if job['name']=='parallel-lut':
+            row=result['feedback'][0]
+            result['decision']=(f"普通 ARM64，三路对四路查表。{row['reason']}。"
+                                f"奖励 {row['reward']}，惩罚 {row['punish']}，证据分 {row['evidence']}。"
+                                f"[四线程配对与反例](../archive/{folder.name}/parallel_lut.md)")
         if job['name']=='entry-binding':
             row=result['feedback'][0]
             label={'supported':'支持','refuted':'否证','unproven':'证据不足'}[row['verdict']]

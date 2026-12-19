@@ -111,6 +111,20 @@ def _mixed_inputs():
         return None
     return raw,stages
 
+def parallel_lut(folder):
+    from omni.parallel_lut_check import verify as check_lut
+    doc=load(folder/'pairs.json')
+    loop.check(loop.digest(folder/'lookup.c')==doc['source_sha256'],'unexpected LUT source')
+    checked=check_lut(doc)
+    utility=checked.pop('utility')
+    reason=('四线程共同区间缺失，证据不足' if checked['verdict']=='undetermined' else
+            '输出或哨兵校验失败' if not checked['output_verified'] else
+            '四线程全部负载通过' if utility>0 else '四线程出现稳定回退' if utility<0 else
+            '四线程未确认全部负载的稳定优势')
+    return event(doc['arch']+'/parallel-3-vs-4',utility,1,reason,**checked,
+                 os=doc['os'],affinity=doc['affinity'],
+                 basis='四线程独立输入输出，C 源码哈希与单线程相同。AB/BA 交替，5组各10对。空载与两版预热不计入。每批放行到最后完成，各侧重复批取均值，逐对取降幅中位数。每批以最早结束减最晚开始检查共同区间，任一不为正则证据不足，不给性能分。逐负载至少40胜且降幅大于3倍MAD才通过，任一负载至多10胜且降幅小于负3倍MAD为稳定回退。')
+
 def entry_binding(folder):
     from omni.entry_binding_check import verify as check_entries
     checked=check_entries(load(folder/'result.json'))
@@ -372,6 +386,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='parallel-lut':
+        return [parallel_lut(folder)]
     if name=='entry-binding':
         return [entry_binding(folder)]
     if name=='trace-binding':
