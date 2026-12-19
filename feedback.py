@@ -111,6 +111,60 @@ def _mixed_inputs():
         return None
     return raw,stages
 
+def position(folder):
+    from omni import capacity, local_search as lut, natural, position as trial
+    from omni import queued_cancel, segmented_text, text_route
+    from omni.position_check import verify as check
+    doc=load(folder/'result.json')
+    unknown=event('position',0,0,'A/A 的固定指纹、时序或独立性证据不足',verdict='undetermined')
+    if 'blocker' in doc:
+        return unknown
+    try:
+        _,source=capacity.sources(loop.ROOT)
+        ns,_=text_route.reference(loop.ROOT)
+        pins=dict(scheduler=source['fingerprint'],entry=text_route.PIN,
+                  classifier='40a54fe69aa147f6e480cf16201d15cfc9fe21f48f0b2602dc0fc1f4d292ef1a',
+                  source='6fd9d9ad47a007f3d6476896cbaf26b9b1aed8704f61b29fb6a992c5305cbf75',
+                  binary=loop.digest(folder/'lookup.so'),table=lut.sha(bytes(lut.lookup_table())))
+        if (doc['pins']!=pins or loop.digest(folder/'lookup.c')!=pins['source']
+                or loop.digest(Path(segmented_text.__file__))!=pins['classifier']
+                or loop.digest(Path(queued_cancel.__file__))!='60ab7a30d4ee78f4eeff7a9b4c53a4cfcf99f17c1508e2f5792edc1e836858d5'
+                or loop.digest(Path(natural.__file__))!=trial.HARNESS or doc['harness']!=trial.HARNESS
+                or doc['history']!=trial.HISTORY or doc['compiler']['flags']!=lut.FLAGS
+                or doc['compiler']['function']!='unroll4' or doc['compiler']['seed']!=710512
+                or doc['compiler']['machine'].lower() not in ('aarch64','arm64')):
+            return unknown
+        payloads=list(queued_cancel.inputs(ns))[:6]
+        if (''.join(p.request_id for p in payloads)!='qrsuvw'
+                or [segmented_text.eligible(p.request) for p in payloads]!=[False]*5+[True]):
+            return unknown
+        previous=trial.old_inputs(loop.DB)
+        checked=check(doc)
+        if checked['verdict']=='undetermined':
+            return unknown
+        review={}
+        def duration(arm):
+            times={(k,action):t for action,_,k,t in arm['events']}
+            batch=max(times[k,'publish'] for k in 'qrsuv')-times['q','put']
+            wait=times['w','start']-times['w','put']
+            return batch,wait
+        for name,rows in doc['loads'].items():
+            pairs=[]
+            for row in rows:
+                if not previous.isdisjoint(row['inputs'].values()):
+                    return unknown
+                first,second=(duration(row[k]) for k in row['order'].lower())
+                pairs.append([second[i]-first[i] for i in (0,1)])
+            review[name]=pairs
+    except (OSError,IndexError,KeyError,TypeError,ValueError,AttributeError):
+        return unknown
+    return event('position',0,1,**checked,pins=pins,review=review,
+                 basis='同配置 A/A，a 与 b 分别指 A 与 A′，图文独立准入4和1，各两个调度线程，共用图4文1工作池。'
+                       '每类新输入50对，每组10对，组内奇数AB偶数BA。两轮历史共1000张与本轮500张摘要无重合。'
+                       'review每对依次给出整批和文本排队的后执行减先执行纳秒数。整批从首图入队至五图全部发布。'
+                       '第五图派发、开始时点相对首图入队。active和inflight为文本入队时计算中与未发布图片数。'
+                       '保持缓冲复用、输入准备、校验和埋点次序，不归因到具体硬件或推断性能收益。')
+
 def ahead(folder):
     from omni import capacity, local_search as lut, queued_cancel, segmented_text, text_route
     from omni import ahead as trial, natural as harness
@@ -729,6 +783,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='position':
+        return [position(folder)]
     if name=='ahead':
         return [ahead(folder)]
     if name=='natural':
