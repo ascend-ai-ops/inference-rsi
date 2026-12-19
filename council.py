@@ -122,12 +122,22 @@ def run(data):
     choices=[k for k in shortlist(data) if not post or post['verdict']=='test' or k!=post['topic']]
     if post and post['verdict']=='reject' and len(choices)>1:
         choices.sort(key=lambda topic:topic==post['source_topic'])
-    if not choices:
-        print('NO_ELIGIBLE_EVIDENCE')
-        return
-    # A revised design must be reviewed separately. Keep the previous receipt.
+    # A revision may name an eligible topic on its first line, e.g. topic=arrival.
     revision=HOME/'revision.txt'
     note=revision.read_text().strip()[:1000] if revision.exists() else ''
+    if note.startswith('topic='):
+        topic=note.splitlines()[0][6:].strip()
+        if not topic or topic not in choices:
+            # Fail closed without modifying archived receipts or choosing a substitute.
+            cycle.write(HOME/'current.json',dict(topic=topic,verdict='revise',
+                        reason='修订方向未通过本轮候选筛选，请核对方向和审核结果。'))
+            print('REVISION_TOPIC_INELIGIBLE')
+            return
+    elif choices:
+        topic=choices[0]
+    else:
+        print('NO_ELIGIBLE_EVIDENCE')
+        return
     identity=cycle.key([data,MODELS,loop.digest(Path(__file__)),note])
     folder=HOME/identity
     folder.mkdir(parents=True,exist_ok=True)
@@ -136,10 +146,20 @@ def run(data):
         cycle.write(folder/'evidence.json',data)
         proposal=folder/'proposal.json'
         if not proposal.exists():
-            a=ask('research','你负责推理性能研究。以指定 topic 原样输出主题，找一个既往证据尚未回答、离线可运行的单变量实验。限制为普通 CPU，不外推鲲鹏。明确对照、下一步及否证条件。',dict(topic=choices[0],results=data,revision=note))
-            loop.check(a['answer']['topic']==choices[0],'off topic')
+            task=('只修订 revision 指定的研究问题，保持对照和否证条件，禁止更换问题。'
+                  if note else '找一个既往证据尚未回答、离线可运行的单变量实验。')
+            a=ask('research','你负责推理性能研究。以指定 topic 原样输出主题，'+task+
+                  '限制为普通 CPU，不外推鲲鹏。明确对照、下一步及否证条件。',
+                  dict(topic=topic,results=data,revision=note))
+            loop.check(a['answer']['topic']==topic,'off topic')
             cycle.write(proposal,a)
-        b=ask('review','你是独立审核员。逐项检查附带的实验记录和提案，找最有力的反例，明确哪些结论超出证据。只裁决该提案是否值得执行。test 为可测，revise 为需修改，reject 为驳回。不得采纳补丁或更改分数。',dict(evidence=data,proposal=cycle.read(proposal)['answer']))
+        request=dict(evidence=data,proposal=cycle.read(proposal)['answer'])
+        instruction=('你是独立审核员。逐项检查附带的实验记录和提案，找最有力的反例，明确哪些结论超出证据。'
+                     '只裁决该提案是否值得执行。test 为可测，revise 为需修改，reject 为驳回。不得采纳补丁或更改分数。')
+        if note:
+            request['revision']=note
+            instruction+='只审核 revision 指定的研究问题。即使 topic 相同，若提案改变题意、对照或否证条件，必须判 revise。'
+        b=ask('review',instruction,request)
         loop.check(b['answer']['verdict'] in ('test','revise','reject'),'bad verdict')
         cycle.write(final,b)
     a,b=cycle.read(folder/'proposal.json'),cycle.read(final)

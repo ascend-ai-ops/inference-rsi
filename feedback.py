@@ -95,6 +95,24 @@ def compare_three(doc):
     result['tail_checks']=len(tails)
     return _block_stats(doc,result)
 
+def compare_short(folder):
+    from omni.short_layout import verify
+    doc=load(folder/'pairs.json')
+    dump=folder/'lookup.s'
+    loop.check(loop.digest(dump)==doc['compiler']['disassembly_sha256'],'disassembly mismatch')
+    verify(dump.read_text(),doc['compiler']['live'])
+    lengths=(12,48,192,768,3072)
+    for block in doc['blocks']:
+        for n in lengths:
+            group=block['raw'][str(n)]
+            loop.check(group['repeats']==(2_000_000+n-1)//n,'wrong repeat count')
+    result=_paired_50(doc,'short4','short3','short-str-3-vs-4',34051,
+                      {str(n):[n] for n in lengths})
+    result['hypothesis_supported'] &= all(n>=40 for n in result['wins'].values())
+    result.update(disassembly_verified=True,loop_mod64=[0,0],stores='one STR per scalar',
+                  scalar_lengths=list(lengths),tail_elements=0,output_guards=True)
+    return _block_stats(doc,result)
+
 def compare_alignment(folder):
     from omni.entry_layout import verify
     doc=load(folder/'pairs.json')
@@ -140,7 +158,7 @@ def _block_stats(doc,result):
 def _against_four(doc,width,seed):
     return _paired_50(doc,'unroll4',f'unroll{width}',f'{width}-vs-4',seed)
 
-def _paired_50(doc,reference,candidate,topic,seed):
+def _paired_50(doc,reference,candidate,topic,seed,lengths=None):
     """Recompute all gains from paired times. Keep the existing 80% and 3 MAD gates."""
     loop.check(doc['arch'] in ('arm64','aarch64') and doc['threads']==1
                and doc['affinity']=='default','unexpected test environment')
@@ -149,13 +167,15 @@ def _paired_50(doc,reference,candidate,topic,seed):
     loop.check([b['seed'] for b in blocks]==list(range(seed,seed+5)),'unpaired seeds')
     shapes={'224':[224**2], '448':[448**2], '7tiles':[546*364]+[448**2]*6,
             '672':[672**2], 'wide':[1600*400]}
+    if lengths is None:
+        lengths={k:[3*n for n in pixels] for k,pixels in shapes.items()}
     gains,spread,wins,control_ns,trial_ns={},{},{},{},{}
-    for shape,pixels in shapes.items():
+    for shape,sizes in lengths.items():
         pairs=[]
         for block in blocks:
             group=block['raw'][shape]
             tiles=group['tiles']
-            loop.check([t['n'] for t in tiles]==[3*n for n in pixels],'wrong tile sizes')
+            loop.check([t['n'] for t in tiles]==sizes,'wrong tile sizes')
             loop.check(all(t['verified']==['baseline',candidate] for t in tiles),'unverified output')
             part=group['pairs'][candidate]
             assess(part)
@@ -167,8 +187,8 @@ def _paired_50(doc,reference,candidate,topic,seed):
         wins[shape]=sum(x>0 for x in values)
         control_ns[shape]=round(median(p['a'] for p in pairs),2)
         trial_ns[shape]=round(median(p['b'] for p in pairs),2)
-    bad=any(wins[k]<=10 and gains[k]<-3*spread[k] for k in shapes)
-    good=all(wins[k]>=40 and gains[k]>3*spread[k] for k in shapes)
+    bad=any(wins[k]<=10 and gains[k]<-3*spread[k] for k in lengths)
+    good=all(wins[k]>=40 and gains[k]>3*spread[k] for k in lengths)
     label='出现稳定回退' if bad else '全部负载通过' if good else '未确认全部负载的稳定优势'
     return event(doc['arch']+'/'+topic,-3 if bad else 2 if good else 0,1,label,
                  gain_pct={k:round(v,3) for k,v in gains.items()},
@@ -230,6 +250,8 @@ def measure(folder,r):
         return [event(name,-1,0,'执行异常，先修复')]
     if name=='fifo-order':
         return [fifo_order(load(folder/'fifo.json'))]
+    if name=='short-str-3-vs-4':
+        return [compare_short(folder)]
     if name=='entry64-vs-32':
         return [compare_alignment(folder)]
     if name=='stp-vs-str':
