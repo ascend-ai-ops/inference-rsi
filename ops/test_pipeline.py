@@ -15,6 +15,7 @@ class PipelineTests(unittest.TestCase):
         result = scenarios.smoke()
         self.assertFalse(result['auto_promote'])
         self.assertEqual(result['checks'], dict(complete='manual_review', completion_parity='matched',
+            engine_output_drift='hold', engine_request_order='hold', engine_image_drift='hold',
             mixed_short_regression='hold', output_mismatch='hold', no_capacity='hold',
             numa_fragmented='hold', numa_colocated='manual_review', holdout_numa_changed='hold',
             duplicate_device='hold', partial_device_pool='manual_review', holdout_device_replacement='hold',

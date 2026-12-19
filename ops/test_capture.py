@@ -9,7 +9,8 @@ from time import monotonic_ns
 import unittest
 from unittest.mock import patch
 
-from . import capture, pipeline, scenarios
+from . import capture, parity, pipeline, scenarios
+from .adapters import STREAM_TIMING
 
 
 def frame(obj):
@@ -65,7 +66,7 @@ class CaptureTests(unittest.TestCase):
         policy = pipeline.read(Path(__file__).with_name('example_slo.json'))
         before = pipeline.run(bundle, policy)
         for doc in bundle['documents']:
-            doc['schema'] = 'ops-waves-v1'
+            doc.update(schema='ops-waves-v1', timing=STREAM_TIMING)
             for pair in doc['pairs']:
                 for arm in ('baseline','candidate'):
                     for i, row in enumerate(pair[arm]):
@@ -74,7 +75,11 @@ class CaptureTests(unittest.TestCase):
                         pair[arm][i] = capture.capture(Response(raw), request_id=row['id'],
                             role=row['role'], input_sha256=row['input'], start_ns=row['start_ns'],
                             clock=clock.__next__)
-        self.assertEqual(before['review'], pipeline.run(bundle, policy)['review'])
+        captured = pipeline.run(bundle, policy)
+        self.assertEqual(before['review'], captured['review'])
+        other = scenarios.fixture('sglang')
+        checked = parity.compare(bundle, captured, other, pipeline.run(other, policy), policy)
+        self.assertEqual(checked['state'], 'matched')
 
     def test_loopback_chunked_http(self):
         class Handler(BaseHTTPRequestHandler):

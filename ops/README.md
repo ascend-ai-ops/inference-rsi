@@ -107,9 +107,29 @@ python3 -m ops suite runs/ops/suite.json --verify runs/ops/review.json
 - 一组复核要求同引擎、模型、环境、基线、候选和资源规格。场景无缺失和重复，候选逐请求达标、输出一致、无回退告警且有公共可用节点时，才进入人工复核 `manual_review`。资源按各节点跨场景最小上界列出。其余判为 `hold` 或输入无效。进程成功表示完成计算，调用方仍须检查 state。回退字段只记录一致的原版标识。
 - `ops-review-v1` 绑定输入和策略摘要，验证时重新运行完整判定。复算检查数据漂移，不能证明提交者身份。合成结果只检验协议和策略，不能计入实机收益。
 
+### 逐请求核对两个引擎
+
+以下命令生成两组独立的合成流式输入，分别按同一策略复算，再核对每个位置的请求。示例用 Chat 与 Completions 两种格式模拟两个引擎。
+
+```sh
+mkdir -p runs/ops
+python3 -m ops demo --fixture --engine vllm > runs/ops/chat.json
+python3 -m ops demo --fixture --engine sglang > runs/ops/completion.json
+python3 -m ops suite runs/ops/chat.json > runs/ops/chat-review.json
+python3 -m ops suite runs/ops/completion.json > runs/ops/completion-review.json
+python3 -m ops parity runs/ops/chat.json runs/ops/completion.json --left-review runs/ops/chat-review.json --right-review runs/ops/completion-review.json > runs/ops/parity.json
+python3 -m ops parity runs/ops/chat.json runs/ops/completion.json --left-review runs/ops/chat-review.json --right-review runs/ops/completion-review.json --verify runs/ops/parity.json
+```
+
+- `parity` 用同一份 `--policy` 重新计算两份输入并核验各自的复核记录。两侧必须分别达到 `manual_review`。引擎标签须不同，来源、模型、环境、平台、卡型、核卡数、必检场景和实际场景须一致。版本标识可由各引擎独立命名，原版对原版，候选对候选。采集方应在环境和工作负载标识中冻结模型版本、分词器、精度、采样和输入构造方式。
+- 以场景、轮次、AB 或 BA 顺序、版本臂和波次内位置配对。请求 ID 只在各自记录中关联图像事件。按位置检查角色、输入摘要、提示与缓存令牌数、图像摘要、查找数和命中数。纯文本也需要前缀计数。四个版本臂的相对到达时刻取最大跨度，与冻结的纳秒容差比较。不同主机的绝对时刻无需相同。
+- 流式记录首字取第一段非空文本，结束取 `[DONE]`，转换器会写入顶层 `"timing": "first_text_to_done"`。自行采集的 `ops-waves-v1` 只有实测符合此口径时才可声明该字段。计至末令牌或终点不明的历史数据单独保留。两侧输入和输出必须使用 64 位十六进制 SHA-256 摘要。
+- 场景内有一个位置的条件不一致，整组暂停输出比较。条件一致后核对每个位置的输出摘要、生成令牌数和结束原因。结果 `ops-parity-v1` 绑定两份复核记录，按场景列出比较量、分角色计数、各类差异次数和首个请求差异的位置。轮次与位置从 0 开始。到达时间偏差按位置统计，具体请求的内容与计数差异分臂统计，同一请求可能有多项差异。仅在有差异时给出一项 RSI 复核建议。
+- 两个引擎各自的原版和候选都可能给出一致答案，但引擎间的答案不同。运行 `python3 -m unittest ops.test_parity` 可复现。示例中 36 个请求位置、两臂共 72 次比较。全部对齐得到 `matched`，发现差异得到 `hold`，输入或记录复算失败则报错。该判定只覆盖提交的样本，不证明答案正确或采集来源真实，不比较引擎速度，不授予积分或切换流量。
+
 ### RSI 复核建议与回退演练
 
-沿用上一节已冻结的首轮输入和判定。
+沿用「跨场景联调和复算」中已冻结的首轮输入和判定。
 
 ```sh
 python3 -m ops plan runs/ops/suite.json --review runs/ops/review.json

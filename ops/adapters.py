@@ -13,6 +13,8 @@ from .service import times
 from .cache import image_records
 from .placement import device_ids, device_memory
 
+STREAM_TIMING = 'first_text_to_done'
+
 
 def _object(items):
     # Duplicate keys could silently replace content, usage or an error.
@@ -153,7 +155,8 @@ def convert(doc):
     service = _fields(doc.get('service'), ('engine', 'model', 'platform', 'device', 'workload',
                       'environment', 'baseline', 'candidate', 'scenario', 'cores', 'devices',
                       'concurrency'))
-    result = dict(schema='ops-waves-v1', service=service, pairs=[])
+    check(doc.get('timing', STREAM_TIMING) == STREAM_TIMING, 'contradictory SSE timing')
+    result = dict(schema='ops-waves-v1', timing=STREAM_TIMING, service=service, pairs=[])
     if 'image_cache' in doc:
         result['image_cache'] = image_records(doc['image_cache'])
     if 'nodes' in doc:

@@ -30,7 +30,7 @@ def normalize(doc):
     return doc
 
 
-def run(bundle, policy):
+def _evaluate(bundle, policy):
     check(bundle['schema'] == 'ops-suite-v1', 'unknown suite schema')
     check(bundle['source'] in ('synthetic', 'recorded'), 'unknown source')
     check(isinstance(bundle['documents'], list), 'invalid document list')
@@ -39,12 +39,22 @@ def run(bundle, policy):
     result = evaluate_suite(docs, policy, required)
     check(result['state'] in ('hold', 'manual_review') and result['auto_promote'] is False,
           'unexpected decision')
-    return dict(schema='ops-review-v1', source=bundle['source'],
-                inputs_sha256=fingerprint(bundle), policy_sha256=fingerprint(policy),
-                required_scenarios=required, review=result, auto_promote=False)
+    receipt = dict(schema='ops-review-v1', source=bundle['source'],
+                   inputs_sha256=fingerprint(bundle), policy_sha256=fingerprint(policy),
+                   required_scenarios=required, review=result, auto_promote=False)
+    return receipt, docs
+
+
+def run(bundle, policy):
+    return _evaluate(bundle, policy)[0]
+
+
+def verified_documents(bundle, policy, receipt):
+    """Return the exact normalized rows used for recomputation, for local joins only."""
+    expected, docs = _evaluate(bundle, policy)
+    check(fingerprint(receipt) == fingerprint(expected), 'service review drift')
+    return expected, docs
 
 
 def verify(bundle, policy, receipt):
-    expected = run(bundle, policy)
-    check(fingerprint(receipt) == fingerprint(expected), 'service review drift')
-    return expected
+    return verified_documents(bundle, policy, receipt)[0]

@@ -4,6 +4,7 @@ from pathlib import Path
 from copy import deepcopy
 
 from loop import check
+from . import parity
 from .pipeline import fingerprint, normalize, run, verify
 from .rollout import plan
 
@@ -128,11 +129,39 @@ def smoke():
     receipt = run(bundle, policy)
     check(receipt['review']['state'] == 'manual_review', 'positive control blocked')
     verify(bundle, policy, json.loads(json.dumps(receipt)))
-    completion = run(fixture('sglang'), policy)
-    check(completion['review']['state'] == 'manual_review' and
+    other = fixture('sglang')
+    completion = run(other, policy)
+    aligned = parity.compare(bundle, receipt, other, completion, policy)
+    check(aligned['state'] == 'matched' and
+          sum(s['compared_requests'] for s in aligned['scenarios'].values()) == 72 and
           completion['review']['scenarios'] == receipt['review']['scenarios'],
           'chat and completion results differ')
-    checks = {'complete': 'manual_review', 'completion_parity': 'matched'}
+    checks = {'complete': 'manual_review', 'completion_parity': aligned['state']}
+
+    def parity_hold(name, case, reason):
+        independent = run(case, policy)
+        check(independent['review']['state'] == 'manual_review' and
+              independent['review']['scenarios'] == receipt['review']['scenarios'],
+              'expected identical per-engine summaries')
+        report = parity.compare(bundle, receipt, case, independent, policy)
+        check(report['state'] == 'hold' and report['reasons'] == [reason], 'missed '+name)
+        checks[name] = report['state']
+        return report
+
+    altered = deepcopy(other)
+    reordered = deepcopy(other)
+    for arm in ('baseline', 'candidate'):
+        event = altered['documents'][0]['pairs'][0][arm][0]['events'][0]
+        event[1] = event[1].replace('"ok"', '"different"')
+        x, y = reordered['documents'][3]['pairs'][0][arm]
+        x['input'], y['input'] = y['input'], x['input']
+    divergent = parity_hold('engine_output_drift', altered, 'new:output')
+    permuted = parity_hold('engine_request_order', reordered, 'text:input')
+    changed_image = deepcopy(other)
+    for record in changed_image['documents'][0]['image_cache']:
+        if record['input'] == other['documents'][0]['image_cache'][0]['input']:
+            record['image_sha256'] = fingerprint('different-image')
+    image_drift = parity_hold('engine_image_drift', changed_image, 'new:image')
 
     def must_hold(name, case):
         report = run(case, policy)['review']
@@ -288,6 +317,7 @@ def smoke():
     return dict(schema='ops-smoke-v1', source='synthetic', checks=checks,
                 rehearsal_sha256=fingerprint([replay, success, alarm, shifted, drift, frozen, moved,
                                                registered, partial_pool, replaced, qualified, swapped,
-                                               stable, too_small, changed]),
+                                               stable, too_small, changed, aligned, divergent,
+                                               permuted, image_drift]),
                 receipt_sha256=fingerprint(receipt), completion_sha256=fingerprint(completion),
                 auto_promote=False)

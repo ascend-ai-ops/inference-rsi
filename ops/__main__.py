@@ -7,7 +7,7 @@ import sys
 import cycle
 import loop
 import report
-from . import contract, pipeline, placement, rollout, scenarios, summary
+from . import contract, parity, pipeline, placement, rollout, scenarios, summary
 
 
 def main():
@@ -19,6 +19,14 @@ def main():
     demo = commands.add_parser('demo', help='离线联调流式协议、资源与复核')
     demo.add_argument('--fixture', action='store_true', help='输出合成输入用于复算')
     demo.add_argument('--holdout', action='store_true', help='输出独立留出合成输入')
+    demo.add_argument('--engine', choices=('vllm', 'sglang'), help='选择合成输入的流式格式')
+    engines = commands.add_parser('parity', help='复算两份独立记录，逐请求核对跨引擎一致性')
+    engines.add_argument('left', type=Path)
+    engines.add_argument('right', type=Path)
+    engines.add_argument('--left-review', type=Path, required=True)
+    engines.add_argument('--right-review', type=Path, required=True)
+    engines.add_argument('--policy', type=Path, default=summary.POLICY)
+    engines.add_argument('--verify', type=Path, help='复算保存的跨引擎结论')
     plan = commands.add_parser('plan', help='复核已冻结的结果，生成 RSI 建议或回退演练')
     plan.add_argument('file', type=Path)
     plan.add_argument('--review', type=Path, required=True)
@@ -37,8 +45,15 @@ def main():
     if args.action == 'demo':
         if args.holdout and args.fixture:
             parser.error('请一次只生成一个窗口。')
-        result = (scenarios.fixture(holdout=args.holdout)
+        if args.engine and not (args.fixture or args.holdout):
+            parser.error('选择引擎时请指定 --fixture 或 --holdout。')
+        result = (scenarios.fixture(args.engine or 'vllm', holdout=args.holdout)
                   if args.fixture or args.holdout else scenarios.smoke())
+    elif args.action == 'parity':
+        inputs = [pipeline.read(p) for p in (args.left, args.left_review, args.right,
+                                             args.right_review, args.policy)]
+        result = (parity.verify(*inputs, pipeline.read(args.verify)) if args.verify
+                  else parity.compare(*inputs))
     elif args.action == 'plan':
         result = rollout.plan(pipeline.read(args.file), pipeline.read(args.review),
                               pipeline.read(args.policy),
@@ -55,7 +70,7 @@ def main():
             capacity = placement.replica_capacity(result['placement'], result['policy'])
             if capacity:
                 result['replica_capacity'] = capacity
-    if args.action in ('evaluate', 'demo', 'suite', 'plan'):
+    if args.action in ('evaluate', 'demo', 'suite', 'plan', 'parity'):
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
         return
     with cycle.locked() as acquired:
