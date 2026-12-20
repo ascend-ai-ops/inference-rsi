@@ -10,8 +10,9 @@ import loop
 import report
 
 # Local reviewed code only. A changed hypothesis needs its own test and evidence.
-LINKS={'fresh':'arrival','defer':'arrival','dispatch':'arrival','startup':'arrival','position':'arrival','ahead':'arrival','natural':'arrival','processor-guard':'arrival','running-cancel':'arrival','queued-cancel':'arrival','segmented-text':'arrival','text-route':'arrival','split-admission':'arrival','capacity':'arrival','parallel-parts':'arm64/3-vs-4','parallel-lut':'arm64/3-vs-4','entry-binding':'arrival','trace-binding':'arrival','call-bounds':'arrival','thread-clock':'arrival','image-call':'arrival','wave-images':'arrival','first-image':'arrival','handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
+LINKS={'tilecall':'arrival','fresh':'arrival','defer':'arrival','dispatch':'arrival','startup':'arrival','position':'arrival','ahead':'arrival','natural':'arrival','processor-guard':'arrival','running-cancel':'arrival','queued-cancel':'arrival','segmented-text':'arrival','text-route':'arrival','split-admission':'arrival','capacity':'arrival','parallel-parts':'arm64/3-vs-4','parallel-lut':'arm64/3-vs-4','entry-binding':'arrival','trace-binding':'arrival','call-bounds':'arrival','thread-clock':'arrival','image-call':'arrival','wave-images':'arrival','first-image':'arrival','handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
 TRIALS=[
+    ('tilecall','CPU 查表每图从七次跨语言调用合成一次，能否缩短整批时延且不增加文本等待？','tilecall',('tilecall_check.py','fresh.py','fresh_check.py','defer.py','defer_check.py','position.py','position_check.py','ahead_check.py','natural.py','natural_check.py','local_search.py','queued_cancel.py','queued_cancel_check.py','capacity.py','segmented_text.py','text_route.py','text_route_check.py')),
     ('fresh','相邻两对同配置测量使用全新图片，第二对的启动绝对差是否仍会缩小？','fresh',('fresh_check.py','defer.py','defer_check.py','position.py','position_check.py','ahead_check.py','natural.py','natural_check.py','local_search.py','queued_cancel.py','queued_cancel_check.py','capacity.py','segmented_text.py','text_route.py','text_route_check.py')),
     ('defer','延后首次输出校验能否减小两次图片派发至计算开始的时长差异？','defer',('defer_check.py','position.py','position_check.py','ahead_check.py','natural.py','natural_check.py','local_search.py','queued_cancel.py','queued_cancel_check.py','capacity.py','segmented_text.py','text_route.py','text_route_check.py')),
     ('dispatch','同配置七图块 A/A 两种顺序中，启动前净差是否均主要出现在首次图片派发标记之后？','dispatch',('dispatch_check.py','startup.py','startup_check.py','position_check.py','ahead_check.py','natural_check.py')),
@@ -66,13 +67,16 @@ def pending(trials,root,db,priority=None):
             if not all(p.is_file() for p in inputs):
                 continue
             signature=cycle.key([name,*(loop.digest(p) for p in files+inputs)])
-        elif name in ('queued-cancel','running-cancel','processor-guard','natural','ahead','position','defer','fresh'):
+        elif name in ('queued-cancel','running-cancel','processor-guard','natural','ahead','position','defer','fresh','tilecall'):
             from omni import capacity, text_route
             sources=set(capacity.FILES+text_route.FILES)
             if name=='processor-guard':
                 from omni.processor_reference import FILES
                 sources.update(FILES)
             inputs=[capacity.source_dir(root)/k for k in sorted(sources)]
+            if name=='tilecall':
+                from omni.tilecall import HISTORY
+                inputs.extend(db/key/'result.json' for key in HISTORY)
             if name=='fresh':
                 from omni.fresh import HISTORY
                 inputs.extend(db/key/'result.json' for key in HISTORY)
@@ -184,6 +188,10 @@ def proceed(args):
             loop.check(isinstance(data[k],str) and data[k].strip(),'missing result field')
         result.update(decision=data['decision'],next=data['next'],limits=data.get('limits','无卡研究'))
         result['feedback']=feedback.measure(folder,result)
+        if job['name']=='tilecall':
+            row=result['feedback'][0]
+            link=f"[图块跨语言调用对照](../archive/{folder.name}/tilecall.md)" if (folder/'tilecall.md').exists() else ''
+            result['decision']=(f"{row['reason']}。奖励 {row['reward']}，惩罚 {row['punish']}，证据分 {row['evidence']}。{link}")
         if job['name']=='fresh':
             row=result['feedback'][0]
             link=f"[相邻新图对照](../archive/{folder.name}/fresh.md)" if (folder/'fresh.md').exists() else ''

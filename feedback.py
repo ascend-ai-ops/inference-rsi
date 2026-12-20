@@ -111,6 +111,58 @@ def _mixed_inputs():
         return None
     return raw,stages
 
+def tilecall(folder):
+    from omni import capacity, local_search as lut, natural, tilecall as trial
+    from omni import queued_cancel, segmented_text, text_route
+    from omni import defer as recorder
+    from omni.tilecall_check import verify as check
+    doc=load(folder/'result.json')
+    unknown=event('tilecall',0,0,'图块调用对照的配置、时序或独立性证据不足',verdict='undetermined')
+    if 'blocker' in doc:
+        return unknown
+    try:
+        _,source=capacity.sources(loop.ROOT)
+        ns,_=text_route.reference(loop.ROOT)
+        pins=dict(scheduler=source['fingerprint'],entry=text_route.PIN,
+                  classifier='40a54fe69aa147f6e480cf16201d15cfc9fe21f48f0b2602dc0fc1f4d292ef1a',
+                  source='6fd9d9ad47a007f3d6476896cbaf26b9b1aed8704f61b29fb6a992c5305cbf75',
+                  binary=loop.digest(folder/'lookup.so'),table=lut.sha(bytes(lut.lookup_table())))
+        if (loop.digest(Path(recorder.__file__))!=trial.fresh.DEFER_PIN or doc['pins']!=pins or loop.digest(folder/'lookup.c')!=pins['source']
+                or loop.digest(Path(segmented_text.__file__))!=pins['classifier']
+                or loop.digest(Path(queued_cancel.__file__))!='60ab7a30d4ee78f4eeff7a9b4c53a4cfcf99f17c1508e2f5792edc1e836858d5'
+                or loop.digest(Path(natural.__file__))!=trial.HARNESS or doc['harness']!=trial.HARNESS
+                or doc['history']!=trial.HISTORY or doc['compiler']['flags']!=[*lut.FLAGS[:-1],'-fno-lto']
+                or doc['compiler']['link']!=['-fno-lto',lut.FLAGS[-1]]
+                or doc['compiler']['same_kernel'] is not True
+                or doc['compiler']['wrapper']!=lut.sha(trial.WRAPPER)
+                or (folder/'tiles.c').read_bytes()!=trial.WRAPPER
+                or doc['compiler']['objects']!={k:loop.digest(folder/k) for k in ('lookup.o','tiles.o')}
+                or doc['compiler']['function']!='unroll4' or doc['compiler']['seed']!=639724
+                or doc['compiler']['machine'].lower() not in ('aarch64','arm64')):
+            return unknown
+        payloads=list(queued_cancel.inputs(ns))[:6]
+        if (''.join(p.request_id for p in payloads)!='qrsuvw'
+                or [segmented_text.eligible(p.request) for p in payloads]!=[False]*5+[True]):
+            return unknown
+        previous=trial.old_inputs(loop.DB)
+        checked=check(doc)
+        if checked['verdict']=='undetermined':
+            return unknown
+
+        for rows in doc['loads'].values():
+            for pair in rows:
+                if not previous.isdisjoint(pair['inputs'].values()):
+                    return unknown
+        counts=trial.diagnostics(doc) if checked['loads'] else {}
+    except (OSError,IndexError,KeyError,TypeError,ValueError,AttributeError):
+        return unknown
+    return event('tilecall',0,1,**checked,pins=pins,counts=counts,
+                 basis='普通ARM64，五图紧接文本，图4文1独立准入同池。A逐块调用，B多块时计算区间内建描述符并经一次C入口逐块调用。'
+                       '独立编译禁LTO，核对原C指纹、包装源码、两个目标文件、同库函数指针检查记录、计时、实际图块数、跨语言调用、双缓冲、重置、校验和输出。'
+                       '每类50对奇数AB偶数BA，保留首对。本轮500张输入与历史3000张无重合。'
+                       'rows依次为A/B五图整批、A/B文本等待、A/B首图入队到最早开始，单位纳秒。'
+                       '七图块A减B整体至少40胜，两顺序各至少20胜，整批配对差中位数严格大于3倍MAD，文本等待中位数不得增加。224只参照。')
+
 def fresh(folder):
     from omni import capacity, local_search as lut, natural, fresh as trial
     from omni import queued_cancel, segmented_text, text_route
@@ -921,6 +973,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='tilecall':
+        return [tilecall(folder)]
     if name=='fresh':
         return [fresh(folder)]
     if name=='defer':
