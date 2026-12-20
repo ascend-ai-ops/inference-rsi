@@ -2,7 +2,7 @@
 from collections import Counter, defaultdict
 
 from loop import check
-from . import contract, pipeline, placement, rehearsal, schedule
+from . import attempts, contract, pipeline, placement, rehearsal, schedule
 from .service import holdout_requirements
 from .decision import INVALID
 from .next_review import suggestion
@@ -51,14 +51,20 @@ def _constraints(result, profiles, inventories, policy):
             result['suggestion'] = result['suggestion'] or suggestion('capacity')
 
 
-def assess(initial, holdouts, frozen, policy):
+def assess(initial, holdouts, frozen, policy, *, journal=None, checkpoint=None):
     """Replay every submitted pair, keeping all blocked and invalid windows."""
     first, original = rehearsal._prepare(initial, frozen, policy)
-    entries, reasons = [], []
+    reasons = []
     minimum, expected = holdout_requirements(policy)
+    tracked = policy.get('track_attempts', False)
+    if tracked:
+        records = attempts.validate(original, policy, journal, checkpoint)
+        seen = {'left': set(), 'right': set()}
+    else:
+        check(journal is None and checkpoint is None, 'attempt tracking not registered')
     result = dict(schema='ops-series-v1', source=original['source'], state='hold', auto_promote=False,
                   initial_parity_sha256=pipeline.fingerprint(original), policy_sha256=original['policy_sha256'],
-                  min_holdout_windows=minimum, windows=entries, reasons=reasons,
+                  min_holdout_windows=minimum, reasons=reasons,
                   disjoint_reviews=None, arrival={}, capacity={}, suggestion=None)
     profiles = defaultdict(list)
     inventories = {'left': [], 'right': []}
@@ -66,22 +72,19 @@ def assess(initial, holdouts, frozen, policy):
         _collect(first, profiles, inventories, policy)
     else:
         reasons.append('initial_blocked')
-    memberships = [schedule.observe(initial)[0]]
-    for index, pair in enumerate(holdouts, 1):
+
+    def evaluate(pair, pair_sha256):
         members, digest = schedule.observe(pair, scheduled=expected is not None)
-        memberships.append(members)
-        entry = dict(index=index, pair_sha256=pipeline.fingerprint(pair),
-                     overlap={} if members is not None else None)
+        entry = dict(pair_sha256=pair_sha256)
         if expected is not None:
             entry['requests_sha256'] = digest
-        entries.append(entry)
         try:
             report, evaluations = rehearsal._window(first, original, pair, policy)
         except INVALID:
             # A broken capture remains bound to this series. Continue with
             # subsequent windows instead of selecting only successful runs.
             entry.update(state='invalid', reasons=['invalid_window'], engines={}, topic='evidence')
-            continue
+            return members, entry
         entry.update(state=report['state'], reasons=report['reasons'],
                      rehearsal_sha256=pipeline.fingerprint(report),
                      topic=report['suggestion']['topic'] if report['suggestion'] else None,
@@ -89,17 +92,36 @@ def assess(initial, holdouts, frozen, policy):
                               for k, v in report['engines'].items()})
         if report['state'] == 'manual_review':
             _collect(evaluations, profiles, inventories, policy)
+            if tracked:
+                entry.update(attempts.compare(evaluations, seen))
+        return members, entry
 
+    if tracked:
+        entries, samples, stats = attempts.replay(records, holdouts, evaluate)
+        result['attempts'] = dict(checkpoint_sha256=checkpoint, **stats)
+        if any(w['reasons'] for w in entries):
+            result['suggestion'] = suggestion('attempt_history')
+    else:
+        entries, samples = [], []
+        for index, pair in enumerate(holdouts, 1):
+            members, entry = evaluate(pair, pipeline.fingerprint(pair))
+            entries.append(dict(index=index, **entry))
+            samples.append(members)
+    for entry, members in zip(entries, samples):
+        entry['overlap'] = {} if members is not None else None
+    result['windows'] = entries
+    memberships = [schedule.observe(initial)[0], *samples]
     if expected is not None:
         audit = schedule.reconcile(expected, entries)
         result['schedule'] = audit
         if audit['missing'] or audit['mismatched']:
             reasons.append('schedule_mismatch')
-            result['suggestion'] = suggestion('series_schedule')
+            result['suggestion'] = result['suggestion'] or suggestion('series_schedule')
     conflicts = _overlaps(memberships, entries)
     result['shared_samples'] = conflicts
     result['manual_reviews'] = sum(w['state'] == 'manual_review' for w in entries)
-    if any(m is None for m in memberships):
+    if (any(m is None for m in memberships)
+            or any(not w.get('sample_evidence_complete', True) for w in entries)):
         reasons.append('incomplete_sample_evidence')
     else:
         result['disjoint_reviews'] = sum(w['state'] == 'manual_review' and not any(w['overlap'].values())
@@ -121,7 +143,7 @@ def assess(initial, holdouts, frozen, policy):
     return result
 
 
-def verify(initial, holdouts, frozen, policy, saved):
-    computed = assess(initial, holdouts, frozen, policy)
+def verify(initial, holdouts, frozen, policy, saved, *, journal=None, checkpoint=None):
+    computed = assess(initial, holdouts, frozen, policy, journal=journal, checkpoint=checkpoint)
     check(pipeline.fingerprint(computed) == pipeline.fingerprint(saved), 'holdout series drift')
     return computed

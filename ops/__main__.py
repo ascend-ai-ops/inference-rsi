@@ -7,7 +7,7 @@ import sys
 import cycle
 import loop
 import report
-from . import contract, parity, pipeline, placement, rehearsal, rollout, scenarios, schedule, series, summary
+from . import attempts, contract, parity, pipeline, placement, rehearsal, rollout, scenarios, schedule, series, summary
 
 
 def main():
@@ -26,6 +26,15 @@ def main():
     register = commands.add_parser('register', help='将预定窗口按顺序写入新的复测策略')
     register.add_argument('--policy', type=Path, default=summary.POLICY)
     register.add_argument('--window', type=Path, required=True, action='append', help='每个窗口的输入清单')
+    register.add_argument('--track-attempts', action='store_true', help='多窗口复核时要求每次采集的登记记录')
+    attempt = commands.add_parser('attempt', help='登记一次采集开始或结果，输出新快照')
+    attempt.add_argument('--policy', type=Path, required=True)
+    attempt.add_argument('--parity', type=Path, required=True)
+    attempt.add_argument('--previous', type=Path, help='上一步的快照，首次开始时省略')
+    step = attempt.add_mutually_exclusive_group(required=True)
+    step.add_argument('--begin', type=int, help='采集前登记计划窗口序号')
+    step.add_argument('--record', type=Path, nargs=2, metavar=('LEFT', 'RIGHT'))
+    step.add_argument('--failed', choices=attempts.FAILURES)
     engines = commands.add_parser('parity', help='复算两份独立记录，逐请求核对跨引擎一致性')
     engines.add_argument('left', type=Path)
     engines.add_argument('right', type=Path)
@@ -41,8 +50,10 @@ def main():
         command.add_argument('--policy', type=Path, default=summary.POLICY)
         command.add_argument('--verify', type=Path, help='复算保存的结果')
     joint.add_argument('--holdout', type=Path, nargs=2, metavar=('LEFT', 'RIGHT'), required=True)
-    audit.add_argument('--holdout', type=Path, nargs=2, metavar=('LEFT', 'RIGHT'), required=True,
-                       action='append', help='每个留出窗口提供一对文件，可重复指定')
+    audit.add_argument('--holdout', type=Path, nargs=2, metavar=('LEFT', 'RIGHT'), default=[],
+                       action='append', help='每次成功采集提供一对文件，按采集顺序重复指定')
+    audit.add_argument('--attempts', type=Path, help='包含所有采集尝试的末次快照')
+    audit.add_argument('--checkpoint', help='独立保留的末次快照摘要')
     plan = commands.add_parser('plan', help='复核已冻结的结果，生成 RSI 建议或回退演练')
     plan.add_argument('file', type=Path)
     plan.add_argument('--review', type=Path, required=True)
@@ -59,7 +70,15 @@ def main():
     commands.add_parser('unfollow', help='停止随 RSI 刷新，保留快照')
     args = parser.parse_args()
     if args.action == 'register':
-        result = schedule.register(pipeline.read(args.policy), (pipeline.read(p) for p in args.window))
+        result = schedule.register(pipeline.read(args.policy), (pipeline.read(p) for p in args.window),
+                                   track_attempts=args.track_attempts)
+    elif args.action == 'attempt':
+        previous = pipeline.read(args.previous) if args.previous else None
+        if args.previous and not isinstance(previous, dict):
+            parser.error('前一份采集快照无效。')
+        result = attempts.record(pipeline.read(args.parity), pipeline.read(args.policy),
+                                 previous, begin=args.begin, failed=args.failed,
+                                 pair=[pipeline.read(p) for p in args.record] if args.record else None)
     elif args.action == 'demo' and args.requests:
         if not args.holdout or args.fixture or args.engine or args.short_gap_ns is not None:
             parser.error('请求清单只与 --holdout 和可选的 --window 配合使用。')
@@ -83,8 +102,14 @@ def main():
         initial = [pipeline.read(p) for p in args.initial]
         pairs = ([pipeline.read(p) for p in pair] for pair in args.holdout)
         inputs = [initial, pairs, pipeline.read(args.parity), pipeline.read(args.policy)]
-        result = (series.verify(*inputs, pipeline.read(args.verify)) if args.verify
-                  else series.assess(*inputs))
+        if not args.holdout and not args.attempts:
+            parser.error('请提供留出窗口或采集尝试记录。')
+        if args.attempts and not args.checkpoint:
+            parser.error('请提供独立保留的采集快照摘要。')
+        options = dict(journal=pipeline.read(args.attempts) if args.attempts else None,
+                       checkpoint=args.checkpoint)
+        result = (series.verify(*inputs, pipeline.read(args.verify), **options) if args.verify
+                  else series.assess(*inputs, **options))
     elif args.action == 'rehearse':
         windows = [[pipeline.read(p) for p in pair] for pair in (args.initial, args.holdout)]
         inputs = [*windows, pipeline.read(args.parity), pipeline.read(args.policy)]
@@ -106,7 +131,7 @@ def main():
             capacity = placement.replica_capacity(result['placement'], result['policy'])
             if capacity:
                 result['replica_capacity'] = capacity
-    if args.action in ('evaluate', 'demo', 'suite', 'plan', 'parity', 'rehearse', 'series', 'register'):
+    if args.action in ('evaluate', 'demo', 'suite', 'plan', 'parity', 'rehearse', 'series', 'register', 'attempt'):
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
         return
     with cycle.locked() as acquired:

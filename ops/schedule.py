@@ -64,7 +64,7 @@ def _manifest(plan):
     return pipeline.fingerprint(dict(schema='ops-requests-v1', scenarios=canonical)), members
 
 
-def register(policy, plans):
+def register(policy, plans, *, track_attempts=False):
     """Return a new policy with only per-window commitments. Never rewrite a schedule."""
     check('holdout_schedule' not in policy, 'schedule already registered')
     used = dict(inputs=set(), images=set())
@@ -76,6 +76,9 @@ def register(policy, plans):
             used[kind].update(keys)
         hashes.append(digest)
     registered = dict(policy, holdout_schedule=hashes)
+    check(type(track_attempts) is bool, 'invalid tracking option')
+    if track_attempts:
+        registered['track_attempts'] = True
     validate_policy(registered)
     return registered
 

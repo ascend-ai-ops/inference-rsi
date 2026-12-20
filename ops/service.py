@@ -14,6 +14,9 @@ METRICS = ('ttft', 'tpot', 'e2e')
 def holdout_requirements(policy):
     minimum = policy.get('min_holdout_windows', 2)
     check(type(minimum) is int and minimum >= 2, 'invalid minimum holdout count')
+    tracked = policy.get('track_attempts', False)
+    check(type(tracked) is bool and (not tracked or 'holdout_schedule' in policy),
+          'attempt tracking requires a holdout schedule')
     if 'holdout_schedule' not in policy:
         return minimum, None
     schedule = policy['holdout_schedule']

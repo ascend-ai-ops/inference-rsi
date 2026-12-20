@@ -4,7 +4,7 @@ from pathlib import Path
 from copy import deepcopy
 
 from loop import check
-from . import parity, rehearsal, schedule, series
+from . import attempts, parity, rehearsal, schedule, series
 from .pipeline import fingerprint, normalize, run, verify
 from .rollout import plan
 
@@ -280,6 +280,31 @@ def smoke():
     stalled = plan(smooth, smooth_review, streaming, fixture(holdout=True, short_gap_ns=7_000_000))
     check(stalled['state'] == 'rollback_review' and 'mixed:warning:stream_slo:short:max_gap' in stalled['reasons'],
           'content pause not detected')
+    tracked = schedule.register(streaming, [requests(1), requests(2)], track_attempts=True)
+    reference = [smooth, fixture('sglang', short_gap_ns=4_000_000)]
+    anchor = parity.compare(smooth, run(smooth, tracked), reference[1], run(reference[1], tracked), tracked)
+
+    def attempt_series(gap):
+        log = None
+        windows = []
+        for index, pause in ((1, gap), (2, 4), (1, 4)):
+            log = attempts.record(anchor, tracked, log, begin=index)
+            batch = [fixture(e, True, window=index, short_gap_ns=pause*1_000_000)
+                     for e in ('vllm', 'sglang')]
+            windows.append(batch)
+            log = attempts.record(anchor, tracked, log, pair=batch)
+        return series.assess(reference, windows, anchor, tracked, journal=log,
+                             checkpoint=log['checkpoint_sha256'])
+
+    retried = attempt_series(5)
+    retained = attempt_series(7)
+    check(retried['state'] == 'manual_review' and retried['disjoint_reviews'] == 2
+          and retried['attempts']['retries'] == 1, 'retry counted as a new sample')
+    check(retained['state'] == 'hold' and retained['windows'][0]['reasons'] == ['attempt_blocked']
+          and retained['windows'][0]['attempts'][0]['engines']['left']['state'] == 'rollback_review',
+          'retry masked failure')
+    checks.update(healthy_retry=retried['state'], retry_after_failure=retained['state'])
+
     tail = run(fixture('sglang', short_gap_ns=1_000_000), streaming)['review']
     check(tail['state'] == 'hold' and 'mixed:warning:stream_slo:short:done_tail' in tail['reasons'],
           'long completion tail not detected')
@@ -446,6 +471,7 @@ def smoke():
                                                stable, too_small, changed, aligned, divergent,
                                                permuted, image_drift, joint, changed_output, spread,
                                                smooth_review, stalled, tail, unknown,
-                                               audit, collision, repeated_image, full, omitted, drifted]),
+                                               audit, collision, repeated_image, full, omitted, drifted,
+                                               retried, retained]),
                 receipt_sha256=fingerprint(receipt), completion_sha256=fingerprint(completion),
                 auto_promote=False)

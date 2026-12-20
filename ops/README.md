@@ -214,6 +214,53 @@ python3 -m ops series --initial "$p/chat.json" "$p/completion.json" \
 - 试着在首次复核时只提交第 1 和第 3 窗。即使两窗独立通过，整体也会因 `schedule_mismatch` 暂停。`schedule.missing` 给出未匹配的计划序号，`schedule.mismatched` 给出不符合预期的提交位置，此例两者均为 `[2]`。每份记录的 `planned_index` 分别为 1 和 3。无法匹配的记录保留为空序号，原始结果仍参与失败和样本冲突检查。
 - 本地保存原清单和首轮冻结记录，交由独立审核方在复测前留存摘要。核验只证明与所提供记录一致，无法证明冻结时间、排除登记之前的选择偏差或识别同一输入的未上报重试。单窗演练不能代替多窗口判定。
 
+### 按采集顺序复核首次尝试和重试
+
+同一组预登记输入可能采集多次。若仅提交成功的一次，输入清单仍会匹配。用 `register --track-attempts` 在首轮冻结前启用逐次核对。以下合成例沿用上节的两份首轮输入和前两份请求清单。示例模拟第 1 窗首次超时，重试正常，第二窗正常。
+
+```sh
+p=runs/ops
+python3 -m ops register --track-attempts --window "$p/requests-1.json" \
+  --window "$p/requests-2.json" > "$p/tracked.json"
+for arm in chat completion; do
+  python3 -m ops suite "$p/$arm.json" --policy "$p/tracked.json" > "$p/$arm-tracked.json"
+done
+python3 -m ops parity "$p/chat.json" "$p/completion.json" --policy "$p/tracked.json" \
+  --left-review "$p/chat-tracked.json" --right-review "$p/completion-tracked.json" > "$p/reference.json"
+
+record_attempt() {
+  python3 -m ops attempt --policy "$p/tracked.json" --parity "$p/reference.json" "$@"
+}
+record_attempt --begin 1 > "$p/start.json"
+record_attempt --previous "$p/start.json" --failed timeout > "$p/timeout.json"
+previous="$p/timeout.json"
+for i in 1 2; do
+  record_attempt --previous "$previous" --begin "$i" > "$p/begin-$i.json"
+  for e in vllm sglang; do
+    python3 -m ops demo --holdout --engine "$e" --window "$i" > "$p/tracked-$e-$i.json"
+  done
+  record_attempt --previous "$p/begin-$i.json" \
+    --record "$p/tracked-vllm-$i.json" "$p/tracked-sglang-$i.json" > "$p/end-$i.json"
+  previous="$p/end-$i.json"
+done
+python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["checkpoint_sha256"])' \
+  "$p/end-2.json" > "$p/checkpoint.txt"
+```
+
+实采时在发送请求前保存 `--begin` 产生的新快照。由独立采集方按顺序保留每次更新及最后的 `checkpoint_sha256`，复核时使用独立保存的值。示例在本地分文件演示传递过程。若从待审快照临时提取摘要，就无法发现整段尾部被删除。快照无法证明外部采集的真实性、时间或未登记的尝试。
+
+```sh
+python3 -m ops series --initial "$p/chat.json" "$p/completion.json" \
+  --policy "$p/tracked.json" --parity "$p/reference.json" \
+  --attempts "$p/end-2.json" --checkpoint "$(cat "$p/checkpoint.txt")" \
+  --holdout "$p/tracked-vllm-1.json" "$p/tracked-sglang-1.json" \
+  --holdout "$p/tracked-vllm-2.json" "$p/tracked-sglang-2.json" > "$p/attempt-review.json"
+```
+
+- 首次访问按清单顺序，每次只允许一个待完成的尝试。可回到先前窗口重试。两份文件都在时用 `--record LEFT RIGHT` 绑定原始证据，包括性能超限或复核失败的记录。没有完整文件对时用 `--failed` 登记 `timeout`、`transport`、`cancelled` 或 `invalid_capture`。待完成、失败、损坏和已触发回退复核的尝试均会阻断整个序列。此例共三次尝试，重试一次，首次超时仍保留，结论为 `hold`。
+- 按采集顺序为每次 `--record` 提供一对 `--holdout`，无文件的失败尝试无需占位。遗漏、追加、调序、交换引擎或拼接不同尝试的证据都会导致复算报错。将输出重定向换为 `--verify "$p/attempt-review.json"` 可核验保存的结论。快照只含首轮摘要、窗口号、失败代码与成对采集摘要。
+- `windows[].attempts` 按窗口保留每次尝试，`index` 为全局次序，`attempt` 为窗内次序。相同窗口只计一份样本。逐次通过后仍要核对输出摘要、令牌数和停止原因。若同一引擎所有请求位置的输入、输出与相对计时观测完全相同，保守标记 `reused_capture` 待复核，改名或整体平移场景时钟无法解除。各次观测均参与全局到达时刻和资源交集复核。未启用逐次登记的策略保持原有语义。
+
 ### 私有仓库验证
 
 维护者可在已同步的 `codex/service-ops-ci` 分支执行下列命令。派发前检查个人私有仓库、用量、暂停标记、远端提交与已有任务。其他克隆可直接运行上面的离线步骤。
