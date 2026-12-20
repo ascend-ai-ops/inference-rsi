@@ -111,6 +111,31 @@ def _mixed_inputs():
         return None
     return raw,stages
 
+def dispatch(folder):
+    from omni import dispatch as trial
+    from omni.dispatch_check import verify as check
+    unknown=event('dispatch',0,0,'原始时序或启动前拆分证据不足',verdict='undetermined')
+    try:
+        doc=load(folder/'result.json')
+        if 'blocker' in doc or doc['source']!=trial.SOURCE or doc['manifest']!=trial.MANIFEST:
+            return unknown
+        raw,prior=trial.archive(loop.DB)
+        checked=check(raw,prior,doc['rows'])
+        if checked['verdict']=='undetermined':
+            return unknown
+        review={k:[row['delta'] for row in rows] for k,rows in doc['rows'].items()}
+        # An index marks a change of image between the dispatch and start markers.
+        cross={k:[[i for i,row in enumerate(rows,1) if row['ids'][side][2]!=row['ids'][side][3]]
+                  for side in (0,1)] for k,rows in doc['rows'].items()}
+    except (OSError,IndexError,KeyError,TypeError,ValueError,AttributeError):
+        return unknown
+    return event('dispatch',0,1,**checked,source=trial.SOURCE,manifest=trial.MANIFEST,
+                 original=trial.startup.SOURCE,review=review,cross=cross,
+                 basis='对照原始 A/A 和上轮启动前拆分，核验两份清单、时钟、配置、调用与输出。原执行顺序检验仍未通过。'
+                       '每负载5组各10对，奇数AB偶数BA。review每行依次为入队至出队、出队至派发、派发至开始和上轮启动前总差，均为后执行减先执行的纳秒数。'
+                       '各取五图最早标记。cross分先后两侧列出首次派发与开始属于不同图片的序号，从1开始。派发标记在submit前。'
+                       '七图块两种顺序均须启动前净差为正且末段净差严格过半。224仅参照。不推断具体线程等待或硬件原因。')
+
 def startup(folder):
     from omni import startup as trial
     from omni.startup_check import verify as check
@@ -804,6 +829,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='dispatch':
+        return [dispatch(folder)]
     if name=='startup':
         return [startup(folder)]
     if name=='position':
