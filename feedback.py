@@ -111,6 +111,52 @@ def _mixed_inputs():
         return None
     return raw,stages
 
+def fresh(folder):
+    from omni import capacity, local_search as lut, natural, fresh as trial
+    from omni import queued_cancel, segmented_text, text_route
+    from omni import defer as recorder
+    from omni.fresh_check import verify as check
+    doc=load(folder/'result.json')
+    unknown=event('fresh',0,0,'新图对照的配置、时序或独立性证据不足',verdict='undetermined')
+    if 'blocker' in doc:
+        return unknown
+    try:
+        _,source=capacity.sources(loop.ROOT)
+        ns,_=text_route.reference(loop.ROOT)
+        pins=dict(scheduler=source['fingerprint'],entry=text_route.PIN,
+                  classifier='40a54fe69aa147f6e480cf16201d15cfc9fe21f48f0b2602dc0fc1f4d292ef1a',
+                  source='6fd9d9ad47a007f3d6476896cbaf26b9b1aed8704f61b29fb6a992c5305cbf75',
+                  binary=loop.digest(folder/'lookup.so'),table=lut.sha(bytes(lut.lookup_table())))
+        if (loop.digest(Path(recorder.__file__))!=trial.DEFER_PIN or doc['pins']!=pins or loop.digest(folder/'lookup.c')!=pins['source']
+                or loop.digest(Path(segmented_text.__file__))!=pins['classifier']
+                or loop.digest(Path(queued_cancel.__file__))!='60ab7a30d4ee78f4eeff7a9b4c53a4cfcf99f17c1508e2f5792edc1e836858d5'
+                or loop.digest(Path(natural.__file__))!=trial.HARNESS or doc['harness']!=trial.HARNESS
+                or doc['history']!=trial.HISTORY or doc['compiler']['flags']!=lut.FLAGS
+                or doc['compiler']['function']!='unroll4' or doc['compiler']['seed']!=951783
+                or doc['compiler']['machine'].lower() not in ('aarch64','arm64')):
+            return unknown
+        payloads=list(queued_cancel.inputs(ns))[:6]
+        if (''.join(p.request_id for p in payloads)!='qrsuvw'
+                or [segmented_text.eligible(p.request) for p in payloads]!=[False]*5+[True]):
+            return unknown
+        previous=trial.old_inputs(loop.DB)
+        checked=check(doc)
+        if checked['verdict']=='undetermined':
+            return unknown
+
+        for rows in doc['loads'].values():
+            for block in rows:
+                for key in 'XY':
+                    if not previous.isdisjoint(block[key]['inputs'].values()):
+                        return unknown
+    except (OSError,IndexError,KeyError,TypeError,ValueError,AttributeError):
+        return unknown
+    return event('fresh',0,1,**checked,pins=pins,
+                 basis='每区块先准备X和Y两批不同图片，交替平衡XY和YX，同一区块两对均按相同AB或BA顺序且均立即校验。'
+                       '本地核对1000张合成新图输入指纹与历史2000张无重合，逐臂复查准备与就绪时点、重置、校验、事件、缓冲区间、输出、调用与配置。'
+                       'first和second按执行先后给出各对首次派发至最早开始的后臂减先臂有符号差。gain=abs(first)-abs(second)，均为纳秒。'
+                       '七图块AB和BA各须至少20/25严格缩小且区块差值中位数为正，224只参照。只判断新图下的测量先后现象，延后校验假设保持否证。')
+
 def defer(folder):
     from omni import capacity, local_search as lut, natural, defer as trial
     from omni import queued_cancel, segmented_text, text_route
@@ -875,6 +921,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='fresh':
+        return [fresh(folder)]
     if name=='defer':
         return [defer(folder)]
     if name=='dispatch':
