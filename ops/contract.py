@@ -29,6 +29,17 @@ def arrival_stats(policy, *profiles):
                 over_limit=exceeded, tolerance_ns=limit)
 
 
+def validate_roles(scene, roles):
+    text = {'short', 'long', 'text'}
+    if scene == 'mixed':
+        check('image' in roles and roles & text and roles <= text | {'image'},
+              'expected mixed modalities')
+    elif scene == 'text':
+        check(roles <= text, 'expected text only')
+    else:
+        check(roles == {'image'}, 'expected images only')
+
+
 def evaluate(doc, policy):
     check(doc['schema'] == 'ops-waves-v1', 'unsupported format')
     service = doc['service']
@@ -49,14 +60,7 @@ def evaluate(doc, policy):
             wave = pair[name]
             check(len(wave) == service['concurrency'], 'incomplete wave')
             roles = {r['role'] for r in wave}
-            text = {'short', 'long', 'text'}
-            if service['scenario'] == 'mixed':
-                check('image' in roles and roles & text and roles <= text | {'image'},
-                      'expected mixed modalities')
-            elif service['scenario'] == 'text':
-                check(roles <= text, 'expected text only')
-            else:
-                check(roles == {'image'}, 'expected images only')
+            validate_roles(service['scenario'], roles)
             check(max(r['start_ns'] for r in wave) < min(r['end_ns'] for r in wave),
                   'declared concurrency never reached')
             target.append(wave)

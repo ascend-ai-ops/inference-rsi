@@ -1,45 +1,13 @@
 """Offline audit of a frozen two-engine comparison over multiple holdouts."""
 from collections import Counter, defaultdict
-import re
 
 from loop import check
-from . import contract, pipeline, placement, rehearsal
+from . import contract, pipeline, placement, rehearsal, schedule
+from .service import holdout_requirements
 from .decision import INVALID
 from .next_review import suggestion
 
 _KINDS = ('inputs', 'images')
-
-
-def _members(pair):
-    """Read declared identities even when a stream failed. Never export them."""
-    def digest(value):
-        check(isinstance(value, str) and re.fullmatch('[0-9a-fA-F]{64}', value),
-              'invalid sample identity')
-        return value.lower()
-
-    members = {k: set() for k in _KINDS}
-    try:
-        check(isinstance(pair, (tuple, list)) and len(pair) == 2, 'invalid window')
-        for bundle in pair:
-            check(bundle['documents'], 'empty suite')
-            for doc in bundle['documents']:
-                records = doc.get('image_cache', [])
-                images = {r['id']: r for r in records}
-                check(len(records) == len(images) and doc['pairs'], 'ambiguous window')
-                for wave in doc['pairs']:
-                    for arm in ('baseline', 'candidate'):
-                        check(wave[arm], 'empty wave')
-                        for row in wave[arm]:
-                            key = digest(row['input'])
-                            members['inputs'].add(key)
-                            if row['role'] == 'image':
-                                record = images.pop(row['id'])
-                                check(digest(record['input']) == key, 'image binding changed')
-                                members['images'].add(digest(record['image_sha256']))
-                check(not images, 'unbound images')
-    except INVALID:
-        return None
-    return members
 
 
 def _overlaps(memberships, entries):
@@ -87,8 +55,7 @@ def assess(initial, holdouts, frozen, policy):
     """Replay every submitted pair, keeping all blocked and invalid windows."""
     first, original = rehearsal._prepare(initial, frozen, policy)
     entries, reasons = [], []
-    minimum = policy.get('min_holdout_windows', 2)
-    check(type(minimum) is int and minimum >= 2, 'invalid minimum holdout count')
+    minimum, expected = holdout_requirements(policy)
     result = dict(schema='ops-series-v1', source=original['source'], state='hold', auto_promote=False,
                   initial_parity_sha256=pipeline.fingerprint(original), policy_sha256=original['policy_sha256'],
                   min_holdout_windows=minimum, windows=entries, reasons=reasons,
@@ -99,12 +66,14 @@ def assess(initial, holdouts, frozen, policy):
         _collect(first, profiles, inventories, policy)
     else:
         reasons.append('initial_blocked')
-    memberships = [_members(initial)]
+    memberships = [schedule.observe(initial)[0]]
     for index, pair in enumerate(holdouts, 1):
-        members = _members(pair)
+        members, digest = schedule.observe(pair, scheduled=expected is not None)
         memberships.append(members)
         entry = dict(index=index, pair_sha256=pipeline.fingerprint(pair),
                      overlap={} if members is not None else None)
+        if expected is not None:
+            entry['requests_sha256'] = digest
         entries.append(entry)
         try:
             report, evaluations = rehearsal._window(first, original, pair, policy)
@@ -121,6 +90,12 @@ def assess(initial, holdouts, frozen, policy):
         if report['state'] == 'manual_review':
             _collect(evaluations, profiles, inventories, policy)
 
+    if expected is not None:
+        audit = schedule.reconcile(expected, entries)
+        result['schedule'] = audit
+        if audit['missing'] or audit['mismatched']:
+            reasons.append('schedule_mismatch')
+            result['suggestion'] = suggestion('series_schedule')
     conflicts = _overlaps(memberships, entries)
     result['shared_samples'] = conflicts
     result['manual_reviews'] = sum(w['state'] == 'manual_review' for w in entries)
@@ -137,7 +112,7 @@ def assess(initial, holdouts, frozen, policy):
         reasons.append('window_blocked')
     reasons.extend('reused_' + kind for kind in _KINDS if conflicts[kind])
     if reasons:
-        result['suggestion'] = original['suggestion'] or suggestion(
+        result['suggestion'] = original['suggestion'] or result['suggestion'] or suggestion(
             'series_samples' if any(conflicts.values()) else 'series_evidence')
         return result
     _constraints(result, profiles, inventories, policy)

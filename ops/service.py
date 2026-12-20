@@ -1,5 +1,6 @@
 """Compare matched service waves. No model calls, deployment or RSI rewards."""
 import math
+import re
 from collections import defaultdict
 from statistics import mean
 
@@ -10,14 +11,25 @@ from .placement import memory_floor, replica_requirements
 METRICS = ('ttft', 'tpot', 'e2e')
 
 
+def holdout_requirements(policy):
+    minimum = policy.get('min_holdout_windows', 2)
+    check(type(minimum) is int and minimum >= 2, 'invalid minimum holdout count')
+    if 'holdout_schedule' not in policy:
+        return minimum, None
+    schedule = policy['holdout_schedule']
+    check(isinstance(schedule, list) and len(schedule) >= minimum
+          and all(isinstance(k, str) and re.fullmatch('[0-9a-f]{64}', k) for k in schedule)
+          and len(set(schedule)) == len(schedule), 'invalid holdout schedule')
+    return minimum, schedule
+
+
 def validate_policy(policy):
     check(isinstance(policy['name'], str) and policy['name'].strip(), 'missing SLO name')
     check(type(policy.get('require_numa', False)) is bool, 'invalid NUMA requirement')
     check(type(policy.get('require_device_ids', False)) is bool, 'invalid device ID requirement')
     memory_floor(policy)
     replica_requirements(policy)
-    minimum = policy.get('min_holdout_windows', 2)
-    check(type(minimum) is int and minimum >= 2, 'invalid minimum holdout count')
+    holdout_requirements(policy)
     tolerance = policy.get('arrival_tolerance_ns', 0)
     check(type(tolerance) is int and tolerance >= 0, 'invalid arrival tolerance')
     check(policy['limits_ms'], 'missing SLOs')

@@ -178,7 +178,41 @@ python3 -m ops series --initial runs/ops/chat.json runs/ops/completion.json \
 - 同一窗口内合并两引擎、两版本和全部场景的输入与图像摘要，各自去重。再检查是否与首轮或任何其他窗口相交。更换请求 ID、变更场景、调整摘要大小写都不能消除冲突。重复样本涉及的全部窗口都会被标记，改变提交顺序不会改变冲突数量。
 - `manual_reviews` 是单独演练通过的窗口数。`disjoint_reviews` 只计其中与所有其他窗口及首轮都没有样本冲突的窗口。若样本归属不全则留空，此时 `shared_samples` 只反映可核对的窗口。两个计数都不代表统计独立性。
 - 所有窗口通过且样本隔离后，再求各位置跨全部窗口和版本臂的到达时间极差，以及每个引擎的共同设备、NUMA、显存与节点失效后容量。任一项不满足则 `hold`，全部通过仅进入 `manual_review`。原始摘要和设备标识不会逐条写入结果，不跨引擎合并容量，不授予积分或执行回退。
-- `--verify` 会发现提交序列被删减、替换、调序或结果被修改。首次提交前遗漏了哪些窗口，仍需采集方提供完整清单。
+- `--verify` 会发现提交序列被删减、替换、调序或结果被修改。需要在首次提交时发现遗漏，可在采集前登记完整清单。
+
+### 采集前登记复测清单
+
+先用输入清单登记所有留出窗口，冻结首轮策略和跨引擎对照，再开始采集留出结果。这里用三个合成窗口演示。首轮沿用上文的 `chat.json` 和 `completion.json`。
+
+```sh
+p=runs/ops
+for i in 1 2 3; do
+  python3 -m ops demo --holdout --window "$i" --requests > "$p/requests-$i.json"
+done
+python3 -m ops register --window "$p/requests-1.json" --window "$p/requests-2.json" \
+  --window "$p/requests-3.json" > "$p/registered.json"
+for arm in chat completion; do
+  python3 -m ops suite "$p/$arm.json" --policy "$p/registered.json" > "$p/$arm-frozen.json"
+done
+python3 -m ops parity "$p/chat.json" "$p/completion.json" --policy "$p/registered.json" \
+  --left-review "$p/chat-frozen.json" --right-review "$p/completion-frozen.json" > "$p/anchor.json"
+
+for i in 1 2 3; do
+  for e in vllm sglang; do
+    python3 -m ops demo --holdout --engine "$e" --window "$i" > "$p/$e-$i.json"
+  done
+done
+python3 -m ops series --initial "$p/chat.json" "$p/completion.json" \
+  --policy "$p/registered.json" --parity "$p/anchor.json" \
+  --holdout "$p/vllm-1.json" "$p/sglang-1.json" \
+  --holdout "$p/vllm-2.json" "$p/sglang-2.json" \
+  --holdout "$p/vllm-3.json" "$p/sglang-3.json" > "$p/registered-series.json"
+```
+
+- `register --policy` 可指定原始策略。每个 `--window` 读取一份 `ops-requests-v1` 清单。按场景名组织 `scenarios`，每个场景包含 `workload` 和有序的 `waves`。每轮包含 `order` 和按位置排列的 `requests`。每条请求给出 `role`、`input`，图像另需 `image_sha256`。摘要统一转小写。清单只写一份，两引擎和两版本共用。不要把原始请求、响应、实测时刻或命中结果放入清单。
+- 登记拒绝跨窗口复用的输入和图片，也拒绝新图场景内重复用图。重放场景内部允许重复。各场景的 AB 和 BA 轮数需相等，窗口数需满足门槛，已有登记不能覆盖。新策略的 `holdout_schedule` 只增加按顺序排列的整窗摘要，首轮 `parity` 绑定该策略。删改策略后原首轮无法通过复算。首次复核和 `--verify` 都要求数量、位置和内容完全相符。未登记的旧策略仍沿用最少窗口数和样本去重规则。
+- 试着在首次复核时只提交第 1 和第 3 窗。即使两窗独立通过，整体也会因 `schedule_mismatch` 暂停。`schedule.missing` 给出未匹配的计划序号，`schedule.mismatched` 给出不符合预期的提交位置，此例两者均为 `[2]`。每份记录的 `planned_index` 分别为 1 和 3。无法匹配的记录保留为空序号，原始结果仍参与失败和样本冲突检查。
+- 本地保存原清单和首轮冻结记录，交由独立审核方在复测前留存摘要。核验只证明与所提供记录一致，无法证明冻结时间、排除登记之前的选择偏差或识别同一输入的未上报重试。单窗演练不能代替多窗口判定。
 
 ### 私有仓库验证
 

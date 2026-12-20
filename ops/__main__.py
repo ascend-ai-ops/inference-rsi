@@ -7,7 +7,7 @@ import sys
 import cycle
 import loop
 import report
-from . import contract, parity, pipeline, placement, rehearsal, rollout, scenarios, series, summary
+from . import contract, parity, pipeline, placement, rehearsal, rollout, scenarios, schedule, series, summary
 
 
 def main():
@@ -22,6 +22,10 @@ def main():
     demo.add_argument('--window', type=int, help='合成留出窗口编号，从 1 开始')
     demo.add_argument('--engine', choices=('vllm', 'sglang'), help='选择合成输入的流式格式')
     demo.add_argument('--short-gap-ns', type=int, help='混跑第二轮候选短文本的两段间隔，单位纳秒')
+    demo.add_argument('--requests', action='store_true', help='只生成留出请求清单，供采集前登记')
+    register = commands.add_parser('register', help='将预定窗口按顺序写入新的复测策略')
+    register.add_argument('--policy', type=Path, default=summary.POLICY)
+    register.add_argument('--window', type=Path, required=True, action='append', help='每个窗口的输入清单')
     engines = commands.add_parser('parity', help='复算两份独立记录，逐请求核对跨引擎一致性')
     engines.add_argument('left', type=Path)
     engines.add_argument('right', type=Path)
@@ -54,7 +58,13 @@ def main():
     mode.add_argument('--follow', action='store_true', help='随现有 RSI 状态页刷新，无额外定时任务')
     commands.add_parser('unfollow', help='停止随 RSI 刷新，保留快照')
     args = parser.parse_args()
-    if args.action == 'demo':
+    if args.action == 'register':
+        result = schedule.register(pipeline.read(args.policy), (pipeline.read(p) for p in args.window))
+    elif args.action == 'demo' and args.requests:
+        if not args.holdout or args.fixture or args.engine or args.short_gap_ns is not None:
+            parser.error('请求清单只与 --holdout 和可选的 --window 配合使用。')
+        result = scenarios.requests(args.window)
+    elif args.action == 'demo':
         if args.holdout and args.fixture:
             parser.error('请一次只生成一个窗口。')
         if (args.engine or args.short_gap_ns is not None) and not (args.fixture or args.holdout):
@@ -96,7 +106,7 @@ def main():
             capacity = placement.replica_capacity(result['placement'], result['policy'])
             if capacity:
                 result['replica_capacity'] = capacity
-    if args.action in ('evaluate', 'demo', 'suite', 'plan', 'parity', 'rehearse', 'series'):
+    if args.action in ('evaluate', 'demo', 'suite', 'plan', 'parity', 'rehearse', 'series', 'register'):
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
         return
     with cycle.locked() as acquired:

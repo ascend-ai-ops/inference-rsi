@@ -4,12 +4,42 @@ from pathlib import Path
 from copy import deepcopy
 
 from loop import check
-from . import parity, rehearsal, series
+from . import parity, rehearsal, schedule, series
 from .pipeline import fingerprint, normalize, run, verify
 from .rollout import plan
 
 SCENES = {'new': ('image', 'image'), 'replay': ('image', 'image'),
           'mixed': ('long', 'image', 'short'), 'text': ('text', 'text')}
+
+
+ORDERS = ('AB', 'BA', 'AB', 'BA')
+
+
+def _suffix(holdout, window):
+    if window is not None:
+        check(holdout and type(window) is int and window >= 1, 'invalid synthetic window')
+    if not holdout:
+        return ''
+    return '-held' if window in (None, 1) else '-held-' + str(window)
+
+
+def requests(window=None):
+    """Prepare synthetic inputs without generating any response events."""
+    suffix = _suffix(True, window)
+    scenes = {}
+    for scene, roles in SCENES.items():
+        waves = []
+        for n, order in enumerate(ORDERS):
+            rows = []
+            for j, role in enumerate(roles):
+                key = fingerprint([role, f'-{scene}-{n}-{j}{suffix}'])
+                row = dict(role=role, input=key)
+                if role == 'image':
+                    row['image_sha256'] = fingerprint(['image', key])
+                rows.append(row)
+            waves.append(dict(order=order, requests=rows))
+        scenes[scene] = dict(workload=fingerprint([scene, roles]), waves=waves)
+    return dict(schema='ops-requests-v1', scenarios=scenes)
 
 
 def stream(identity, role, arrival, delay, answer='ok', completion=False):
@@ -49,11 +79,7 @@ def simulated_image_trace(doc):
 
 def fixture(engine='vllm', holdout=False, *, short_gap_ns=None, window=None):
     """Optionally split short text into two pieces without changing total latency."""
-    if window is not None:
-        check(holdout and type(window) is int and window >= 1, 'invalid synthetic window')
-    suffix = '-held' if holdout else ''
-    if window is not None and window > 1:
-        suffix += '-' + str(window)
+    suffix = _suffix(holdout, window)
     if short_gap_ns is not None:
         check(type(short_gap_ns) is int and 0 <= short_gap_ns <= 8_000_000, 'invalid synthetic gap')
     docs = []
@@ -63,7 +89,7 @@ def fixture(engine='vllm', holdout=False, *, short_gap_ns=None, window=None):
                        scenario=scene, concurrency=len(roles), platform='kp',
                        device='910B2', devices=1, cores=8)
         pairs = []
-        for n, order in enumerate(('AB','BA','AB','BA')):
+        for n, order in enumerate(ORDERS):
             pair = dict(round=n, order=order)
             for i, label in enumerate(order):
                 start = (n*2+i)*1000
@@ -227,6 +253,25 @@ def smoke():
           and repeated_image['reasons'] == ['reused_images'], 'cross-window image reuse overlooked')
     checks.update(series_independent=audit['state'], series_input_reuse=collision['state'],
                   series_image_reuse=repeated_image['state'])
+
+    scheduled = schedule.register(policy, (requests(i) for i in (1, 2, 3)))
+    anchor = parity.compare(bundle, run(bundle, scheduled), other, run(other, scheduled), scheduled)
+    third = [fixture(e, True, window=3) for e in ('vllm', 'sglang')]
+    full = series.assess(initial_pair, [later_pair, fresh, third], anchor, scheduled)
+    omitted = series.assess(initial_pair, [later_pair, third], anchor, scheduled)
+    swapped_slots = deepcopy(fresh)
+    for engine in swapped_slots:
+        for arm in ('baseline', 'candidate'):
+            x, y = engine['documents'][3]['pairs'][0][arm]
+            x['input'], y['input'] = y['input'], x['input']
+    drifted = series.assess(initial_pair, [later_pair, swapped_slots, third], anchor, scheduled)
+    check(full['state'] == 'manual_review' and not full['schedule']['missing'], 'scheduled suite blocked')
+    for result in (omitted, drifted):
+        check(result['state'] == 'hold' and result['reasons'] == ['schedule_mismatch']
+              and result['schedule']['missing'] == [2] and result['schedule']['mismatched'] == [2],
+              'unreported or changed holdout accepted')
+    checks.update(schedule_complete=full['state'], schedule_omission=omitted['state'],
+                  schedule_slot_change=drifted['state'])
 
     streaming = dict(policy, stream_limits_ns=dict(short=dict(max_gap=5_000_000, done_tail=8_000_000)))
     smooth = fixture(short_gap_ns=4_000_000)
@@ -401,6 +446,6 @@ def smoke():
                                                stable, too_small, changed, aligned, divergent,
                                                permuted, image_drift, joint, changed_output, spread,
                                                smooth_review, stalled, tail, unknown,
-                                               audit, collision, repeated_image]),
+                                               audit, collision, repeated_image, full, omitted, drifted]),
                 receipt_sha256=fingerprint(receipt), completion_sha256=fingerprint(completion),
                 auto_promote=False)
