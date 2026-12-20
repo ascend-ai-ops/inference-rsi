@@ -111,6 +111,27 @@ def _mixed_inputs():
         return None
     return raw,stages
 
+def startup(folder):
+    from omni import startup as trial
+    from omni.startup_check import verify as check
+    unknown=event('startup',0,0,'原始事件或逐对拆分证据不足',verdict='undetermined')
+    try:
+        doc=load(folder/'result.json')
+        if ('blocker' in doc or doc['source']!=trial.SOURCE or doc['manifest']!=trial.MANIFEST):
+            return unknown
+        raw=trial.archive(loop.DB)
+        checked=check(raw,doc['rows'])
+        if checked['verdict']=='undetermined':
+            return unknown
+        review={k:[row['delta'] for row in rows] for k,rows in doc['rows'].items()}
+    except (OSError,IndexError,KeyError,TypeError,ValueError,AttributeError):
+        return unknown
+    return event('startup',0,1,**checked,source=trial.SOURCE,manifest=trial.MANIFEST,review=review,
+                 basis='固定原先未通过顺序检验的 A/A 记录，核验完整清单、原始时序、调用与输出，不重跑。'
+                       '每种尺寸5组各10对，奇数AB偶数BA。review的每行依次为启动前、启动后、整批的后执行减先执行有符号纳秒数。'
+                       '首图入队到任一图片最早开始，再到五图全部发布。整批差逐对守恒，启动后包含排队与发布。'
+                       '主检验七图块两种顺序均须整批净差为正且启动前净差严格过半，224仅参照。只判断固定档案的时间分布。')
+
 def position(folder):
     from omni import capacity, local_search as lut, natural, position as trial
     from omni import queued_cancel, segmented_text, text_route
@@ -783,6 +804,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='startup':
+        return [startup(folder)]
     if name=='position':
         return [position(folder)]
     if name=='ahead':
