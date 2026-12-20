@@ -10,8 +10,9 @@ import loop
 import report
 
 # Local reviewed code only. A changed hypothesis needs its own test and evidence.
-LINKS={'dispatch':'arrival','startup':'arrival','position':'arrival','ahead':'arrival','natural':'arrival','processor-guard':'arrival','running-cancel':'arrival','queued-cancel':'arrival','segmented-text':'arrival','text-route':'arrival','split-admission':'arrival','capacity':'arrival','parallel-parts':'arm64/3-vs-4','parallel-lut':'arm64/3-vs-4','entry-binding':'arrival','trace-binding':'arrival','call-bounds':'arrival','thread-clock':'arrival','image-call':'arrival','wave-images':'arrival','first-image':'arrival','handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
+LINKS={'defer':'arrival','dispatch':'arrival','startup':'arrival','position':'arrival','ahead':'arrival','natural':'arrival','processor-guard':'arrival','running-cancel':'arrival','queued-cancel':'arrival','segmented-text':'arrival','text-route':'arrival','split-admission':'arrival','capacity':'arrival','parallel-parts':'arm64/3-vs-4','parallel-lut':'arm64/3-vs-4','entry-binding':'arrival','trace-binding':'arrival','call-bounds':'arrival','thread-clock':'arrival','image-call':'arrival','wave-images':'arrival','first-image':'arrival','handoff':'arrival','short-str-3-vs-4':'arm64/3-vs-4','entry64-vs-32':'aarch64/unroll4','stp-vs-str':'aarch64/unroll4','3-vs-4':'aarch64/unroll4','fifo-order':'arrival','8-vs-4':'aarch64/unroll4','jitter':'arrival','4-vs-2':'aarch64/unroll4'}
 TRIALS=[
+    ('defer','延后首次输出校验能否减小两次图片派发至计算开始的时长差异？','defer',('defer_check.py','position.py','position_check.py','ahead_check.py','natural.py','natural_check.py','local_search.py','queued_cancel.py','queued_cancel_check.py','capacity.py','segmented_text.py','text_route.py','text_route_check.py')),
     ('dispatch','同配置七图块 A/A 两种顺序中，启动前净差是否均主要出现在首次图片派发标记之后？','dispatch',('dispatch_check.py','startup.py','startup_check.py','position_check.py','ahead_check.py','natural_check.py')),
     ('startup','同配置 A/A 的七图块整批净时差是否主要出现在第一张图开始计算前？','startup',('startup_check.py','position_check.py','ahead_check.py','natural_check.py')),
     ('position','两侧均为图4文1时，七图块的五图整批用时是否仍和执行顺序有关？','position',('position_check.py','ahead_check.py','natural.py','natural_check.py','local_search.py','queued_cancel.py','queued_cancel_check.py','capacity.py','segmented_text.py','text_route.py','text_route_check.py')),
@@ -64,13 +65,16 @@ def pending(trials,root,db,priority=None):
             if not all(p.is_file() for p in inputs):
                 continue
             signature=cycle.key([name,*(loop.digest(p) for p in files+inputs)])
-        elif name in ('queued-cancel','running-cancel','processor-guard','natural','ahead','position'):
+        elif name in ('queued-cancel','running-cancel','processor-guard','natural','ahead','position','defer'):
             from omni import capacity, text_route
             sources=set(capacity.FILES+text_route.FILES)
             if name=='processor-guard':
                 from omni.processor_reference import FILES
                 sources.update(FILES)
             inputs=[capacity.source_dir(root)/k for k in sorted(sources)]
+            if name=='defer':
+                from omni.defer import HISTORY
+                inputs.extend(db/key/'result.json' for key in HISTORY)
             if name=='position':
                 from omni.position import HISTORY
                 inputs.extend(db/key/'result.json' for key in HISTORY)
@@ -176,6 +180,10 @@ def proceed(args):
             loop.check(isinstance(data[k],str) and data[k].strip(),'missing result field')
         result.update(decision=data['decision'],next=data['next'],limits=data.get('limits','无卡研究'))
         result['feedback']=feedback.measure(folder,result)
+        if job['name']=='defer':
+            row=result['feedback'][0]
+            link=f"[校验时机对照](../archive/{folder.name}/defer.md)" if (folder/'defer.md').exists() else ''
+            result['decision']=(f"{row['reason']}。奖励 {row['reward']}，惩罚 {row['punish']}，证据分 {row['evidence']}。{link}")
         if job['name']=='dispatch':
             row=result['feedback'][0]
             link=f"[图片启动前的三个阶段](../archive/{folder.name}/dispatch.md)" if (folder/'dispatch.md').exists() else ''

@@ -111,6 +111,52 @@ def _mixed_inputs():
         return None
     return raw,stages
 
+def defer(folder):
+    from omni import capacity, local_search as lut, natural, defer as trial
+    from omni import queued_cancel, segmented_text, text_route
+    from omni.defer_check import verify as check
+    doc=load(folder/'result.json')
+    unknown=event('defer',0,0,'校验时机对照的配置、时序或独立性证据不足',verdict='undetermined')
+    if 'blocker' in doc:
+        return unknown
+    try:
+        _,source=capacity.sources(loop.ROOT)
+        ns,_=text_route.reference(loop.ROOT)
+        pins=dict(scheduler=source['fingerprint'],entry=text_route.PIN,
+                  classifier='40a54fe69aa147f6e480cf16201d15cfc9fe21f48f0b2602dc0fc1f4d292ef1a',
+                  source='6fd9d9ad47a007f3d6476896cbaf26b9b1aed8704f61b29fb6a992c5305cbf75',
+                  binary=loop.digest(folder/'lookup.so'),table=lut.sha(bytes(lut.lookup_table())))
+        if (doc['pins']!=pins or loop.digest(folder/'lookup.c')!=pins['source']
+                or loop.digest(Path(segmented_text.__file__))!=pins['classifier']
+                or loop.digest(Path(queued_cancel.__file__))!='60ab7a30d4ee78f4eeff7a9b4c53a4cfcf99f17c1508e2f5792edc1e836858d5'
+                or loop.digest(Path(natural.__file__))!=trial.HARNESS or doc['harness']!=trial.HARNESS
+                or doc['history']!=trial.HISTORY or doc['compiler']['flags']!=lut.FLAGS
+                or doc['compiler']['function']!='unroll4' or doc['compiler']['seed']!=834021
+                or doc['compiler']['machine'].lower() not in ('aarch64','arm64')):
+            return unknown
+        payloads=list(queued_cancel.inputs(ns))[:6]
+        if (''.join(p.request_id for p in payloads)!='qrsuvw'
+                or [segmented_text.eligible(p.request) for p in payloads]!=[False]*5+[True]):
+            return unknown
+        previous=trial.old_inputs(loop.DB)
+        checked=check(doc)
+        if checked['verdict']=='undetermined':
+            return unknown
+
+        for rows in doc['loads'].values():
+            for block in rows:
+                if not previous.isdisjoint(block['inputs'].values()):
+                    return unknown
+        overview=trial.context(doc) if checked['loads'] else {}
+    except (OSError,IndexError,KeyError,TypeError,ValueError,AttributeError):
+        return unknown
+    return event('defer',0,1,**checked,pins=pins,overview=overview,
+                 basis='同配置 A/A，每个区块内 C 每臂立即校验，D 第二臂校验后再校验第一臂。两方案使用相同两组互不重叠输出、相同输入和工作池。'
+                       '本地复算逐臂核对重置、校验时间、原始事件、内存范围、摘要、调用与预算。500张与历史1500张输入不重复。'
+                       'plan 表示方法顺序。c和d分别为两臂最早图片派发至最早开始的用时差，后执行减先执行，gain=abs(c)-abs(d)，单位纳秒。'
+                       '七图块AB和BA各须至少20/25严格缩小且改善中位数为正，224仅参照。'
+                       'overview 中 C1/C2/D1/D2 按方案和执行位置给出整批、文本等待、校验中位数，单位纳秒。extra_bytes为额外输出字节。')
+
 def dispatch(folder):
     from omni import dispatch as trial
     from omni.dispatch_check import verify as check
@@ -829,6 +875,8 @@ def measure(folder,r):
         return []
     if r.get('error'):
         return [event(name,-1,0,'执行异常，先修复')]
+    if name=='defer':
+        return [defer(folder)]
     if name=='dispatch':
         return [dispatch(folder)]
     if name=='startup':
