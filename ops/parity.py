@@ -1,11 +1,11 @@
 """Offline request parity between two independently reviewed inference engines."""
 from collections import Counter
-import re
 
 from loop import check
 from . import cache, contract, pipeline
 from .adapters import STREAM_TIMING
 from .next_review import propose, suggestion
+from .service import valid_digest
 
 _SHARED = ('model', 'environment', 'platform', 'device', 'cores', 'devices')
 _OUTPUT = ('output', 'tokens', 'finish')
@@ -20,12 +20,15 @@ def _rows(left, right):
                 yield a['round'], arm, index, x, y
 
 
+def valid_digests(row):
+    return all(valid_digest(row[key]) for key in ('input', 'output'))
+
+
 def _inputs(x, y, images):
     if x['role'] != y['role']:
         yield 'role'
         return
-    if not all(re.fullmatch('[0-9a-fA-F]{64}', row[key])
-               for row in (x, y) for key in ('input', 'output')):
+    if not (valid_digests(x) and valid_digests(y)):
         yield 'invalid_digest'
         return
     if x['input'].lower() != y['input'].lower():

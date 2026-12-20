@@ -305,6 +305,25 @@ def smoke():
           'retry masked failure')
     checks.update(healthy_retry=retried['state'], retry_after_failure=retained['state'])
 
+    def one_side(window):
+        left = fixture('vllm', True, window=window, short_gap_ns=7_000_000)
+        started = attempts.record(anchor, tracked, begin=1)
+        saved = attempts.record(anchor, tracked, started, failed='timeout', completed=('left', left))
+        result = series.assess(reference, [], anchor, tracked, journal=saved,
+                               checkpoint=saved['checkpoint_sha256'], partials=[(1, left)])
+        check(result['disjoint_reviews'] is None and result['state'] == 'hold', 'partial given credit')
+        return result
+
+    incomplete, off_plan = one_side(1), one_side(2)
+    alert = incomplete['windows'][0]['attempts'][0]
+    ignored = off_plan['windows'][0]['attempts'][0]
+    check(alert['missing'] == 'right' and alert['engines']['left']['state'] == 'rollback_review'
+          and alert['engines']['left']['holdout_stream']['mixed']['short']['candidate']['max_gap']['over_limit'] == 1,
+          'local alarm lost during peer timeout')
+    check(not ignored['engines'] and ignored['reasons'] == ['partial_schedule_mismatch'],
+          'off-plan capture attributed to service')
+    checks.update(partial_alarm=incomplete['state'], partial_wrong_window=off_plan['state'])
+
     tail = run(fixture('sglang', short_gap_ns=1_000_000), streaming)['review']
     check(tail['state'] == 'hold' and 'mixed:warning:stream_slo:short:done_tail' in tail['reasons'],
           'long completion tail not detected')
@@ -472,6 +491,6 @@ def smoke():
                                                permuted, image_drift, joint, changed_output, spread,
                                                smooth_review, stalled, tail, unknown,
                                                audit, collision, repeated_image, full, omitted, drifted,
-                                               retried, retained]),
+                                               retried, retained, incomplete, off_plan]),
                 receipt_sha256=fingerprint(receipt), completion_sha256=fingerprint(completion),
                 auto_promote=False)

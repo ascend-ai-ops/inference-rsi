@@ -108,6 +108,15 @@ def summarize(waves, policy, devices):
                 roles=groups)
 
 
+def valid_digest(value):
+    return isinstance(value, str) and re.fullmatch('[0-9a-fA-F]{64}', value) is not None
+
+
+def _same_value(left, right):
+    # Legacy wave files also accept opaque, case-sensitive input/output labels.
+    return left == right or (valid_digest(left) and valid_digest(right) and left.lower() == right.lower())
+
+
 def compare(base, candidate, policy, devices):
     """A warning is a reason to retest. It is not a significance test."""
     a, b = (summarize(w, policy, devices) for w in (base, candidate))
@@ -116,9 +125,10 @@ def compare(base, candidate, policy, devices):
     for x, y in zip(base, candidate):
         check([r['role'] for r in x] == [r['role'] for r in y], 'unpaired requests')
         for u, v in zip(x, y):
-            if u['input'] != v['input']:
+            if not _same_value(u['input'], v['input']):
                 unmatched += 1
-            elif any(u[k] != v[k] for k in ('output', 'tokens', 'finish')):
+            elif (not _same_value(u['output'], v['output'])
+                  or u['tokens'] != v['tokens'] or u['finish'] != v['finish']):
                 mismatch += 1
     warnings = []
     for role, ref in a['roles'].items():

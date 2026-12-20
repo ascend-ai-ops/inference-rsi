@@ -35,6 +35,8 @@ def main():
     step.add_argument('--begin', type=int, help='采集前登记计划窗口序号')
     step.add_argument('--record', type=Path, nargs=2, metavar=('LEFT', 'RIGHT'))
     step.add_argument('--failed', choices=attempts.FAILURES)
+    attempt.add_argument('--completed', nargs=2, metavar=('SIDE', 'FILE'),
+                         help='配合 --failed 登记已完成的 left 或 right 侧记录')
     engines = commands.add_parser('parity', help='复算两份独立记录，逐请求核对跨引擎一致性')
     engines.add_argument('left', type=Path)
     engines.add_argument('right', type=Path)
@@ -52,6 +54,8 @@ def main():
     joint.add_argument('--holdout', type=Path, nargs=2, metavar=('LEFT', 'RIGHT'), required=True)
     audit.add_argument('--holdout', type=Path, nargs=2, metavar=('LEFT', 'RIGHT'), default=[],
                        action='append', help='每次成功采集提供一对文件，按采集顺序重复指定')
+    audit.add_argument('--partial', nargs=2, metavar=('INDEX', 'FILE'), default=[], action='append',
+                       help='全局尝试序号和已完成侧文件，按采集顺序重复指定')
     audit.add_argument('--attempts', type=Path, help='包含所有采集尝试的末次快照')
     audit.add_argument('--checkpoint', help='独立保留的末次快照摘要')
     plan = commands.add_parser('plan', help='复核已冻结的结果，生成 RSI 建议或回退演练')
@@ -76,8 +80,14 @@ def main():
         previous = pipeline.read(args.previous) if args.previous else None
         if args.previous and not isinstance(previous, dict):
             parser.error('前一份采集快照无效。')
+        completed = None
+        if args.completed:
+            side, path = args.completed
+            if not args.failed or side not in ('left', 'right'):
+                parser.error('--completed 需配合 --failed，标明已完成侧 left 或 right。')
+            completed = (side, pipeline.read(Path(path)))
         result = attempts.record(pipeline.read(args.parity), pipeline.read(args.policy),
-                                 previous, begin=args.begin, failed=args.failed,
+                                 previous, begin=args.begin, failed=args.failed, completed=completed,
                                  pair=[pipeline.read(p) for p in args.record] if args.record else None)
     elif args.action == 'demo' and args.requests:
         if not args.holdout or args.fixture or args.engine or args.short_gap_ns is not None:
@@ -106,8 +116,11 @@ def main():
             parser.error('请提供留出窗口或采集尝试记录。')
         if args.attempts and not args.checkpoint:
             parser.error('请提供独立保留的采集快照摘要。')
+        if any(not index.isdecimal() or int(index) < 1 for index, _ in args.partial):
+            parser.error('--partial 使用从 1 开始的全局尝试序号。')
+        partials = ((int(index), pipeline.read(Path(path))) for index, path in args.partial)
         options = dict(journal=pipeline.read(args.attempts) if args.attempts else None,
-                       checkpoint=args.checkpoint)
+                       checkpoint=args.checkpoint, partials=partials if args.partial else None)
         result = (series.verify(*inputs, pipeline.read(args.verify), **options) if args.verify
                   else series.assess(*inputs, **options))
     elif args.action == 'rehearse':

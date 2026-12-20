@@ -1,5 +1,6 @@
 """Local, ordered start/outcome evidence for pre-registered holdout attempts."""
 from collections import Counter
+from copy import deepcopy
 import re
 
 from loop import check
@@ -27,7 +28,15 @@ def _parse(events, limit):
         else:
             check(pending, 'outcome without a pending attempt')
             digest = event.get('pair_sha256')
-            if 'failure' in event:
+            if 'partial' in event:
+                data = event['partial']
+                check(isinstance(data, dict) and set(data) == {'completed', 'failure', 'bundle_sha256'}
+                      and data['completed'] in ('left', 'right') and data['failure'] in FAILURES
+                      and isinstance(data['bundle_sha256'], str)
+                      and re.fullmatch('[0-9a-f]{64}', data['bundle_sha256']), 'invalid partial capture')
+                missing = 'right' if data['completed'] == 'left' else 'left'
+                records[-1].update(status='partial', missing=missing, **data)
+            elif 'failure' in event:
                 check(event['failure'] in FAILURES, 'unknown capture failure')
                 records[-1].update(status='failed', failure=event['failure'])
             else:
@@ -54,7 +63,7 @@ def validate(frozen, policy, journal, checkpoint):
     return records
 
 
-def record(frozen, policy, previous=None, *, begin=None, pair=None, failed=None):
+def record(frozen, policy, previous=None, *, begin=None, pair=None, failed=None, completed=None):
     """Return a new snapshot. Start before acquisition, then record exactly one outcome."""
     _, expected = holdout_requirements(policy)
     check(policy.get('track_attempts') is True and expected, 'attempt tracking not registered')
@@ -64,9 +73,14 @@ def record(frozen, policy, previous=None, *, begin=None, pair=None, failed=None)
     if previous is not None:
         check(isinstance(previous, dict), 'invalid previous attempt journal')
         validate(frozen, policy, previous, previous.get('checkpoint_sha256'))
-        events = [item.copy() for item in previous['events']]
+        events = deepcopy(previous['events'])
     check(sum(v is not None for v in (begin, pair, failed)) == 1, 'expected one attempt event')
-    if pair is not None:
+    if completed is not None:
+        check(failed in FAILURES and isinstance(completed, (list, tuple)) and len(completed) == 2
+              and isinstance(completed[1], dict), 'expected a completed side and failure code')
+        side, bundle = completed
+        event = dict(partial=dict(completed=side, failure=failed, bundle_sha256=pipeline.fingerprint(bundle)))
+    elif pair is not None:
         check(isinstance(pair, (list, tuple)) and len(pair) == 2, 'expected a capture pair')
         event = dict(pair_sha256=pipeline.fingerprint(pair))
     elif begin is not None:
@@ -110,7 +124,7 @@ def _group(window, attempts):
         reasons.append('incomplete_attempt')
     if any(a.get('state') == 'invalid' for a in attempts):
         reasons.append('invalid_attempt')
-    if any(a.get('state') == 'hold' for a in attempts):
+    if any(a.get('state') == 'hold' and a['status'] == 'captured' for a in attempts):
         reasons.append('attempt_blocked')
     if any(a.get('reused_engines') for a in attempts):
         reasons.append('reused_capture')
@@ -127,9 +141,9 @@ def _group(window, attempts):
                 sample_evidence_complete=all(a['known_samples'] for a in attempts))
 
 
-def replay(records, pairs, evaluate):
+def replay(records, pairs, evaluate, partials, evaluate_partial):
     """Bind every pair in capture order. Failed attempts require no fabricated input."""
-    pairs = iter(pairs)
+    pairs, partials = iter(pairs), iter(partials)
     groups, samples = {}, {}
     counts = Counter()
     sentinel = object()
@@ -140,24 +154,36 @@ def replay(records, pairs, evaluate):
         item = dict(index=index, attempt=len(items)+1, known_samples=False, **record)
         items.append(item)
         counts[item['status']] += 1
-        if item['status'] != 'captured':
+        if item['status'] == 'partial':
+            value = next(partials, None)
+            check(isinstance(value, (tuple, list)) and len(value) == 2
+                  and type(value[0]) is int and value[0] == index
+                  and pipeline.fingerprint(value[1]) == item['bundle_sha256'],
+                  'missing or changed partial capture at attempt ' + str(index))
+            observed, review = evaluate_partial(record, value[1])
+        elif item['status'] == 'captured':
+            pair = next(pairs, sentinel)
+            check(pair is not sentinel and pipeline.fingerprint(pair) == item['pair_sha256'],
+                  'missing or changed capture at attempt ' + str(index))
+            observed, review = evaluate(pair, item['pair_sha256'], window)
+        else:
             continue
-        pair = next(pairs, sentinel)
-        check(pair is not sentinel and pipeline.fingerprint(pair) == item['pair_sha256'],
-              'missing or changed capture at attempt ' + str(index))
-        observed, review = evaluate(pair, item['pair_sha256'])
         item.update(review)
         if observed is not None:
             # A missing attempt prevents an independence claim, but it must
             # not erase overlaps already identified in the other attempts.
-            item['known_samples'] = True
+            # One side contributes known conflicts, never full coverage.
+            item['known_samples'] = item['status'] == 'captured'
             if samples[window] is None:
                 samples[window] = observed
             else:
                 for kind, keys in observed.items():
                     samples[window][kind].update(keys)
     check(next(pairs, sentinel) is sentinel, 'unregistered capture pair')
+    check(next(partials, sentinel) is sentinel, 'unregistered partial capture')
     entries = [_group(window, items) for window, items in groups.items()]
     stats = dict(total=len(records), retries=len(records)-len(entries),
                  captured=counts['captured'], failed=counts['failed'], pending=counts['pending'])
+    if counts['partial']:
+        stats['partial'] = counts['partial']
     return entries, list(samples.values()), stats

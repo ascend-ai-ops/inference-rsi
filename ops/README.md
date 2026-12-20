@@ -257,9 +257,39 @@ python3 -m ops series --initial "$p/chat.json" "$p/completion.json" \
   --holdout "$p/tracked-vllm-2.json" "$p/tracked-sglang-2.json" > "$p/attempt-review.json"
 ```
 
-- 首次访问按清单顺序，每次只允许一个待完成的尝试。可回到先前窗口重试。两份文件都在时用 `--record LEFT RIGHT` 绑定原始证据，包括性能超限或复核失败的记录。没有完整文件对时用 `--failed` 登记 `timeout`、`transport`、`cancelled` 或 `invalid_capture`。待完成、失败、损坏和已触发回退复核的尝试均会阻断整个序列。此例共三次尝试，重试一次，首次超时仍保留，结论为 `hold`。
-- 按采集顺序为每次 `--record` 提供一对 `--holdout`，无文件的失败尝试无需占位。遗漏、追加、调序、交换引擎或拼接不同尝试的证据都会导致复算报错。将输出重定向换为 `--verify "$p/attempt-review.json"` 可核验保存的结论。快照只含首轮摘要、窗口号、失败代码与成对采集摘要。
+- 首次访问按清单顺序，每次只允许一个待完成的尝试。可回到先前窗口重试。两份文件都在时用 `--record LEFT RIGHT` 绑定原始证据，包括性能超限或复核失败的记录。缺少文件时用 `--failed` 登记 `timeout`、`transport`、`cancelled` 或 `invalid_capture`。待完成、失败、损坏和已触发回退复核的尝试均会阻断整个序列。此例共三次尝试，重试一次，首次超时仍保留，结论为 `hold`。
+- 按采集顺序为每次 `--record` 提供一对 `--holdout`，无文件的失败尝试无需占位。遗漏、追加、调序、交换引擎或拼接不同尝试的证据都会导致复算报错。将输出重定向换为 `--verify "$p/attempt-review.json"` 可核验保存的结论。快照只含首轮摘要、窗口号、失败代码、完成侧标记与采集摘要。
 - `windows[].attempts` 按窗口保留每次尝试，`index` 为全局次序，`attempt` 为窗内次序。相同窗口只计一份样本。逐次通过后仍要核对输出摘要、令牌数和停止原因。若同一引擎所有请求位置的输入、输出与相对计时观测完全相同，保守标记 `reused_capture` 待复核，改名或整体平移场景时钟无法解除。各次观测均参与全局到达时刻和资源交集复核。未启用逐次登记的策略保持原有语义。
+
+### 单侧超时后复核已完成的引擎
+
+两侧都能提供文件时，沿用 `--record` 保留原始文件对。若只有一侧完成，用 `--failed` 指明另一侧失败的原因，并用 `--completed left FILE` 或 `--completed right FILE` 记录已完成侧。两侧都没有文件时仅用 `--failed`。
+
+下面用上节的合成策略和首轮记录演示一次独立采集。第 1 窗首次仅左侧完成，第二次仅右侧完成。两个结果分别复核，仍缺同一次尝试的完整文件对。
+
+```sh
+p=runs/ops
+python3 -m ops attempt --policy "$p/tracked.json" --parity "$p/reference.json" \
+  --begin 1 > "$p/single-start.json"
+python3 -m ops demo --holdout --engine vllm --window 1 > "$p/only-left.json"
+python3 -m ops attempt --policy "$p/tracked.json" --parity "$p/reference.json" \
+  --previous "$p/single-start.json" --failed timeout --completed left "$p/only-left.json" > "$p/first-side.json"
+python3 -m ops attempt --policy "$p/tracked.json" --parity "$p/reference.json" \
+  --previous "$p/first-side.json" --begin 1 > "$p/single-retry.json"
+python3 -m ops demo --holdout --engine sglang --window 1 > "$p/only-right.json"
+python3 -m ops attempt --policy "$p/tracked.json" --parity "$p/reference.json" \
+  --previous "$p/single-retry.json" --failed transport --completed right "$p/only-right.json" > "$p/second-side.json"
+python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["checkpoint_sha256"])' \
+  "$p/second-side.json" > "$p/single-checkpoint.txt"
+python3 -m ops series --initial "$p/chat.json" "$p/completion.json" \
+  --policy "$p/tracked.json" --parity "$p/reference.json" \
+  --attempts "$p/second-side.json" --checkpoint "$(cat "$p/single-checkpoint.txt")" \
+  --partial 1 "$p/only-left.json" --partial 2 "$p/only-right.json" > "$p/partial-review.json"
+```
+
+- `--partial` 后是从 1 开始的全局尝试序号。按发生顺序列出单侧记录。完整文件对仍按自身出现顺序使用 `--holdout`。遗漏、追加、挪动序号或更换已登记文件都会让核验失败。实采复核使用独立保存的末次摘要。
+- 每个 `partial` 记录给出完成侧、缺失侧、失败码和已完成文件的摘要。复核先按预登记窗口检查两臂输入与图像，再核对来源、引擎和本侧首轮。只有证据充分的完成侧才保留局部结论与流式指标。两份文件都在但一侧流式记录截断时，已登记的另一侧仍可复核。错窗的超限记录不能触发该窗口的回退建议。逐请求比较时，64 位十六进制输入和输出摘要忽略大小写，旧格式的普通标签仍区分大小写。原文件摘要仍绑定提交的原始字段。
+- 单侧已知输入和图像仍参与冲突检查。独立窗口数 `disjoint_reviews` 留空，缺失侧不会被填补。整体保持 `hold`，即使后续尝试完整通过，也不会清除早先的告警。局部 `rollback_review` 只提示人工排查，不给出全局回退版本。
 
 ### 私有仓库验证
 

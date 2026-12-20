@@ -47,6 +47,16 @@ class TestContract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'order'):
             evaluate(self.doc, self.policy)
 
+    def test_only_hex_digests_ignore_case(self):
+        first = self.pairs[0]
+        for key, mismatch in (('input', 'unmatched'), ('output', 'output_mismatch')):
+            for value in ('ab'*32, 'ab'*31, 'ab'*31+'xx', 'legacy-id'):
+                first['baseline'][0][key] = value
+                first['candidate'][0][key] = value.upper()
+                expected = 'inspect' if value == 'ab'*32 else mismatch
+                self.assertEqual(evaluate(self.doc, self.policy)['state'], expected)
+                first['candidate'][0][key] = value
+
     def test_metric_regression(self):
         self.pairs[0]['candidate'][0]['end_ns'] += 1_000_000
         result = evaluate(self.doc, self.policy)

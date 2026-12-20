@@ -1,15 +1,13 @@
 """Commit to ordered request manifests before collecting holdout responses."""
-import re
 
 from loop import check
 from . import contract, pipeline
 from .decision import INVALID, SCENARIOS
-from .service import validate_policy
+from .service import valid_digest, validate_policy
 
 
 def _digest(value):
-    check(isinstance(value, str) and re.fullmatch('[0-9a-fA-F]{64}', value),
-          'invalid sample identity')
+    check(valid_digest(value), 'invalid sample identity')
     return value.lower()
 
 
@@ -121,6 +119,16 @@ def _engine(bundle, members, scheduled):
         return {None}
     return {pipeline.fingerprint(dict(schema='ops-requests-v1', scenarios=scenes))
             for scenes in views.values()}
+
+
+def observe_single(bundle):
+    """Match both version arms from one engine without inventing the other."""
+    members = dict(inputs=set(), images=set())
+    try:
+        digests = _engine(bundle, members, scheduled=True)
+    except INVALID:
+        return None, None
+    return members, digests.pop() if len(digests) == 1 else None
 
 
 def observe(pair, *, scheduled=False):

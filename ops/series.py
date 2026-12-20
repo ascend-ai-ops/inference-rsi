@@ -51,7 +51,7 @@ def _constraints(result, profiles, inventories, policy):
             result['suggestion'] = result['suggestion'] or suggestion('capacity')
 
 
-def assess(initial, holdouts, frozen, policy, *, journal=None, checkpoint=None):
+def assess(initial, holdouts, frozen, policy, *, journal=None, checkpoint=None, partials=None):
     """Replay every submitted pair, keeping all blocked and invalid windows."""
     first, original = rehearsal._prepare(initial, frozen, policy)
     reasons = []
@@ -61,7 +61,8 @@ def assess(initial, holdouts, frozen, policy, *, journal=None, checkpoint=None):
         records = attempts.validate(original, policy, journal, checkpoint)
         seen = {'left': set(), 'right': set()}
     else:
-        check(journal is None and checkpoint is None, 'attempt tracking not registered')
+        check(journal is None and checkpoint is None and partials is None,
+              'attempt tracking not registered')
     result = dict(schema='ops-series-v1', source=original['source'], state='hold', auto_promote=False,
                   initial_parity_sha256=pipeline.fingerprint(original), policy_sha256=original['policy_sha256'],
                   min_holdout_windows=minimum, reasons=reasons,
@@ -73,13 +74,16 @@ def assess(initial, holdouts, frozen, policy, *, journal=None, checkpoint=None):
     else:
         reasons.append('initial_blocked')
 
-    def evaluate(pair, pair_sha256):
+    def evaluate(pair, pair_sha256, index):
         members, digest = schedule.observe(pair, scheduled=expected is not None)
         entry = dict(pair_sha256=pair_sha256)
         if expected is not None:
             entry['requests_sha256'] = digest
         try:
-            report, evaluations = rehearsal._window(first, original, pair, policy)
+            target = None
+            if expected is not None:
+                target = expected[index-1] if index <= len(expected) else ''
+            report, evaluations = rehearsal._window(first, original, pair, policy, expected=target)
         except INVALID:
             # A broken capture remains bound to this series. Continue with
             # subsequent windows instead of selecting only successful runs.
@@ -97,14 +101,21 @@ def assess(initial, holdouts, frozen, policy, *, journal=None, checkpoint=None):
         return members, entry
 
     if tracked:
-        entries, samples, stats = attempts.replay(records, holdouts, evaluate)
+        def evaluate_partial(record, bundle):
+            target = expected[record['window'] - 1]
+            return rehearsal._partial(first, original, policy, record['completed'], target, bundle)
+
+        entries, samples, stats = attempts.replay(records, holdouts, evaluate,
+                                                 () if partials is None else partials, evaluate_partial)
         result['attempts'] = dict(checkpoint_sha256=checkpoint, **stats)
-        if any(w['reasons'] for w in entries):
+        if stats.get('partial'):
+            result['suggestion'] = suggestion('partial_capture')
+        elif any(w['reasons'] for w in entries):
             result['suggestion'] = suggestion('attempt_history')
     else:
         entries, samples = [], []
         for index, pair in enumerate(holdouts, 1):
-            members, entry = evaluate(pair, pipeline.fingerprint(pair))
+            members, entry = evaluate(pair, pipeline.fingerprint(pair), index)
             entries.append(dict(index=index, **entry))
             samples.append(members)
     for entry, members in zip(entries, samples):
@@ -143,7 +154,8 @@ def assess(initial, holdouts, frozen, policy, *, journal=None, checkpoint=None):
     return result
 
 
-def verify(initial, holdouts, frozen, policy, saved, *, journal=None, checkpoint=None):
-    computed = assess(initial, holdouts, frozen, policy, journal=journal, checkpoint=checkpoint)
+def verify(initial, holdouts, frozen, policy, saved, *, journal=None, checkpoint=None, partials=None):
+    computed = assess(initial, holdouts, frozen, policy, journal=journal,
+                      checkpoint=checkpoint, partials=partials)
     check(pipeline.fingerprint(computed) == pipeline.fingerprint(saved), 'holdout series drift')
     return computed
